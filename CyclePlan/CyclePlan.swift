@@ -5,15 +5,15 @@ import Foundation
 import CryptoKit
 
 struct Step: Codable, Identifiable { var id = UUID(); var minutes: Double = 10; var percent: Double = 65 }
-struct Ride: Codable, Identifiable { var id = UUID(); var name = "Endurance"; var date = Date(); var steps = [Step()]; var completed = false; var actualTSS: Double?; var notes = ""; var watts: [Double] = []; var sampleSeconds: Double = 1; var actualMinutes: Double?; var importedKey: String?; var activity: String?; var manualStress: Double?; var distanceKM: Double?; var effort: Double?; var strengthDetails: String?
+struct Ride: Codable, Identifiable { var id = UUID(); var name = "Endurance"; var date = Date(); var steps = [Step()]; var completed = false; var actualTSS: Double?; var notes = ""; var watts: [Double] = []; var sampleSeconds: Double = 1; var actualMinutes: Double?; var importedKey: String?; var activity: String?; var manualStress: Double?; var distanceKM: Double?; var effort: Double?; var strengthDetails: String?; var trainingType: String?
  var kind: String { activity ?? "Cycling" }; var isBike: Bool { !["Running","Strength"].contains(kind) }; var plannedStress: Double { manualStress ?? (isBike ? minutes/60*intensity*intensity*100 : 0) }
  var minutes: Double { steps.reduce(0){$0+$1.minutes} }
  var intensity: Double { guard minutes > 0 else { return 0 }; return pow(steps.reduce(0){$0+$1.minutes*pow($1.percent/100,4)}/minutes,0.25) }
  var tss: Double { actualTSS ?? plannedStress }
 }
 struct Race: Codable, Identifiable { var id = UUID(); var name = ""; var date = Date(); var priority = "A" }
-struct Wellness: Codable, Identifiable { var id = UUID(); var date = Date(); var sleep: Double?; var hrv: Double?; var feeling: Double?; var notes = "" }
-struct DataStore: Codable { var wellness: [Wellness]?; var profiles: [PowerRecord]?; var rivalName: String?; var ownWeight: Double?; var rivalWeight: Double?; var ftp = 300.0; var lt1: Double?; var lt2: Double?; var appearance = "System"; var rides: [Ride] = []; var library: [Ride] = []; var races: [Race] = [] }
+struct Wellness: Codable, Identifiable { var id = UUID(); var date = Date(); var sleep: Double?; var hrv: Double?; var feeling: Double?; var restingHR: Double?; var notes = "" }
+struct DataStore: Codable { var sleepTarget: Double?; var wellness: [Wellness]?; var profiles: [PowerRecord]?; var rivalName: String?; var ownWeight: Double?; var rivalWeight: Double?; var ftp = 300.0; var lt1: Double?; var lt2: Double?; var appearance = "System"; var rides: [Ride] = []; var library: [Ride] = []; var races: [Race] = [] }
 struct Point: Identifiable { var id: Date; var ctl: Double; var atl: Double; var form: Double }
 @main struct CyclePlanApp: App { var body: some Scene { WindowGroup { MainView() } } }
 struct MainView: View {
@@ -26,7 +26,7 @@ struct MainView: View {
  var start: Date { cal.dateInterval(of:.weekOfYear,for:week)!.start }
  var days: [Date] { (0..<7).compactMap{cal.date(byAdding:.day,value:$0,to:start)} }
  var weekly: [Ride] { data.rides.filter { cal.isDate($0.date,equalTo:week,toGranularity:.weekOfYear) } }
- var body: some View { NavigationSplitView { List(["Calendar","Fitness","Annual","Wellness","Library","Power","Races","Settings"],id:\.self,selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})){ item in Label(item,systemImage: icon(item)).tag(item) }.navigationTitle("CyclePlan") } detail: { VStack { switch tab { case "Fitness": fitness; case "Annual": annual; case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Settings": settings; default: calendar } }.navigationTitle(tab).toolbar { Button { importing = true } label: { Label("Import ride",systemImage:"square.and.arrow.down") }; Button { editing = Ride(date:week) } label: { Label("New workout",systemImage:"plus") } } }
+ var body: some View { NavigationSplitView { List(["Calendar","Fitness","Annual","Distribution","Wellness","Library","Power","Races","Settings"],id:\.self,selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})){ item in Label(item,systemImage: icon(item)).tag(item) }.navigationTitle("CyclePlan") } detail: { VStack { switch tab { case "Fitness": fitness; case "Annual": annual; case "Distribution": DistributionView(rides:data.rides,lt1:lt1,lt2:lt2); case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Settings": settings; default: calendar } }.navigationTitle(tab).toolbar { Button { importing = true } label: { Label("Import ride",systemImage:"square.and.arrow.down") }; Button { editing = Ride(date:week) } label: { Label("New workout",systemImage:"plus") } } }
  .preferredColorScheme(data.appearance == "Dark" ? .dark : data.appearance == "Light" ? .light : nil)
  .onAppear { if let bytes = try? Data(contentsOf:file), let saved = try? JSONDecoder().decode(DataStore.self,from:bytes) { data = saved }; if data.lt2 == nil { let old = max(1,data.ftp); for i in data.rides.indices { for j in data.rides[i].steps.indices { data.rides[i].steps[j].percent *= old/280 } }; for i in data.library.indices { for j in data.library[i].steps.indices { data.library[i].steps[j].percent *= old/280 } }; data.lt1=220; data.lt2=280; save() } }
  .onChange(of: data.rides.count) { _ in save() }
@@ -43,7 +43,7 @@ struct MainView: View {
  func attach(_ r:Ride,to id:UUID){guard let i=data.rides.firstIndex(where:{$0.id==id}) else{return}; data.rides[i].completed=true;data.rides[i].actualMinutes=r.minutes;data.rides[i].actualTSS=r.watts.isEmpty ? 0:r.tss;data.rides[i].watts=r.watts;data.rides[i].sampleSeconds=r.sampleSeconds;data.rides[i].importedKey=r.importedKey;data.rides[i].notes += "\n"+r.notes }
  func save(){ do { try JSONEncoder().encode(data).write(to:file,options:.atomic) } catch { message=error.localizedDescription;showMessage=true } }
  func icon(_ s:String)->String { ["Wellness":"heart.text.square","Calendar":"calendar","Fitness":"chart.xyaxis.line","Library":"books.vertical","Power":"bolt","Races":"flag.checkered","Settings":"gear"][s] ?? "circle" }
- var calendar: some View { VStack(alignment:.leading) { HStack { Button {week=cal.date(byAdding:.day,value:-7,to:week)!} label:{Image(systemName:"chevron.left")}; Text(start.formatted(date:.abbreviated,time:.omitted)).font(.title2.bold()); Button {week=cal.date(byAdding:.day,value:7,to:week)!} label:{Image(systemName:"chevron.right")}; Spacer(); Button("Today"){week=Date()} }; WeeklySummary(rides:weekly); ScrollView([.horizontal,.vertical]) { HStack(alignment:.top,spacing:8){ ForEach(days,id:\.self){ day in VStack(alignment:.leading,spacing:8){ Text(day.formatted(.dateTime.weekday(.abbreviated).day())).font(.headline); wellnessCard(day); ForEach(data.rides.filter{cal.isDate($0.date,inSameDayAs:day)}){ r in Button {editing=r} label:{ RideCard(ride:r) }.buttonStyle(.plain) }; ForEach(data.races.filter{cal.isDate($0.date,inSameDayAs:day)}){r in Label(r.name,systemImage:"flag.checkered").foregroundStyle(.orange)}; Button {editing=Ride(date:day)} label:{Label("Add",systemImage:"plus")}; Spacer(minLength:180) }.padding(8).frame(width:145).background(.quaternary, in:RoundedRectangle(cornerRadius:8)) } } } }.padding() }
+ var calendar: some View { VStack(alignment:.leading) { HStack { Button {week=cal.date(byAdding:.day,value:-7,to:week)!} label:{Image(systemName:"chevron.left")}; Text(start.formatted(date:.abbreviated,time:.omitted)).font(.title2.bold()); Button {week=cal.date(byAdding:.day,value:7,to:week)!} label:{Image(systemName:"chevron.right")}; Spacer(); Button("Today"){week=Date()} }; WeeklySummary(rides:weekly); ScrollView([.horizontal,.vertical]) { HStack(alignment:.top,spacing:8){ ForEach(days,id:\.self){ day in VStack(alignment:.leading,spacing:8){ Text(day.formatted(.dateTime.weekday(.abbreviated).day())).font(.headline); wellnessCard(day); ForEach(data.rides.filter{cal.isDate($0.date,inSameDayAs:day)}){ r in Button {editing=r} label:{ RideCard(ride:r,lt1:lt1,lt2:lt2) }.buttonStyle(.plain) }; ForEach(data.races.filter{cal.isDate($0.date,inSameDayAs:day)}){r in Label(r.name,systemImage:"flag.checkered").foregroundStyle(.orange)}; Button {editing=Ride(date:day)} label:{Label("Add",systemImage:"plus")}; Spacer(minLength:180) }.padding(8).frame(width:145).background(.quaternary, in:RoundedRectangle(cornerRadius:8)) } } } }.padding() }
  func wellnessFor(_ day: Date) -> Wellness? { (data.wellness ?? []).first { cal.isDate($0.date,inSameDayAs:day) } }
  func editWellness(_ day: Date) { wellnessEditing = wellnessFor(day) ?? Wellness(date:day) }
  func wellnessCard(_ day: Date) -> some View {
@@ -52,6 +52,7 @@ struct MainView: View {
  Label("Wellness",systemImage:"heart.text.square").font(.caption.bold())
  if let w = wellnessFor(day) {
  if let v=w.sleep { Text("Sleep: \(v.formatted())/100") }
+ if let v=w.restingHR { Text("Resting HR: \(v.formatted()) bpm") }
  if let v=w.hrv { Text("HRV: \(v.formatted()) ms") }
  if let v=w.feeling { Text("Feeling: \(v.formatted())/10") }
  if !w.notes.isEmpty { Text(w.notes).lineLimit(2) }
@@ -67,9 +68,10 @@ struct MainView: View {
  var wellnessDashboard: some View {
  ScrollView { VStack(alignment:.leading,spacing:20) {
  Button { editWellness(Date()) } label: { Label("Log today's wellness",systemImage:"plus.circle.fill") }.buttonStyle(.borderedProminent)
- HRVMonitor(entries:data.wellness ?? []); Picker("Period",selection:$wellnessRange) { Text("7 days").tag(7); Text("30 days").tag(30); Text("90 days").tag(90); Text("1 year").tag(365) }.pickerStyle(.segmented)
+ SleepAdvice(entries:data.wellness ?? [],rides:data.rides,baseMinutes:data.sleepTarget ?? 480); HRVMonitor(entries:data.wellness ?? []); Picker("Period",selection:$wellnessRange) { Text("7 days").tag(7); Text("30 days").tag(30); Text("90 days").tag(90); Text("1 year").tag(365) }.pickerStyle(.segmented)
  WellnessChart(title:"Sleep score",unit:"/100",entries:wellnessEntries,keyPath: \.sleep,color:.indigo,maximum:100)
  WellnessChart(title:"HRV",unit:"ms",entries:wellnessEntries,keyPath: \.hrv,color:.pink,maximum:nil)
+ WellnessChart(title:"Resting heart rate",unit:"bpm",entries:wellnessEntries,keyPath: \.restingHR,color:.red,maximum:nil)
  WellnessChart(title:"Feeling",unit:"/10",entries:wellnessEntries,keyPath: \.feeling,color:.teal,maximum:10)
  Text("Daily history").font(.headline)
  ForEach(wellnessEntries.reversed()) { entry in
@@ -80,16 +82,16 @@ struct MainView: View {
  var points: [Point] { let today=cal.startOfDay(for:Date()); let first=min(data.rides.map{cal.startOfDay(for:$0.date)}.min() ?? today,cal.date(byAdding:.day,value:-42,to:today)!); let last=max(data.rides.map{cal.startOfDay(for:$0.date)}.max() ?? today,cal.date(byAdding:.day,value:42,to:today)!); var day=first; var ctl=0.0; var atl=0.0; var result:[Point]=[]; while day<=last && result.count<10000 { let stress=data.rides.filter{cal.isDate($0.date,inSameDayAs:day) && ($0.completed || day>=today)}.reduce(0){$0+$1.tss}; let form=ctl-atl; ctl += (stress-ctl)*(1-exp(-1.0/42)); atl += (stress-atl)*(1-exp(-1.0/7)); result.append(Point(id:day,ctl:ctl,atl:atl,form:form)); day=cal.date(byAdding:.day,value:1,to:day)! }; return result }
  var fitness: some View { ScrollView { VStack(alignment:.leading){ Text("Fitness • Fatigue • Form").font(.title2.bold()); Text("42-day fitness, 7-day fatigue; future values use planned rides. Starts at zero before recorded history.").foregroundStyle(.secondary); Chart { ForEach(points){ p in LineMark(x:.value("Date",p.id),y:.value("Load",p.ctl),series:.value("Series","Fitness")).foregroundStyle(.blue); LineMark(x:.value("Date",p.id),y:.value("Load",p.atl),series:.value("Series","Fatigue")).foregroundStyle(.pink); LineMark(x:.value("Date",p.id),y:.value("Load",p.form),series:.value("Series","Form")).foregroundStyle(.orange) }; RuleMark(x:.value("Today",Date())).lineStyle(StrokeStyle(dash:[4])) }.frame(height:360); Text("Blue: fitness · Pink: fatigue · Orange: form") }.padding() } }
  var annual: some View { let end=cal.dateInterval(of:.month,for:Date())!.start; let months=(0..<12).compactMap{cal.date(byAdding:.month,value:$0-11,to:end)}; return ScrollView { VStack(alignment:.leading,spacing:20){Text("Last 12 calendar months · completed rides").font(.headline); Text("Training hours").font(.title2); Chart(months,id:\.self){m in BarMark(x:.value("Month",m,unit:.month),y:.value("Hours",data.rides.filter{$0.completed && cal.isDate($0.date,equalTo:m,toGranularity:.month)}.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}/60))}.frame(height:260); Text("Training stress (estimated TSS)").font(.title2); Chart(months,id:\.self){m in BarMark(x:.value("Month",m,unit:.month),y:.value("TSS",data.rides.filter{$0.completed && cal.isDate($0.date,equalTo:m,toGranularity:.month)}.reduce(0){$0+$1.tss}))}.frame(height:260) }.padding() } }
- var library: some View { List { ForEach(data.library){ r in HStack{ RideCard(ride:r); Spacer(); Button("Schedule"){var copy=r;copy.id=UUID();copy.date=week;copy.completed=false;copy.actualMinutes=nil;copy.actualTSS=nil;copy.watts=[];copy.importedKey=nil;editing=copy} }.swipeActions{Button("Delete",role:.destructive){data.library.removeAll{$0.id==r.id};save()}} }; if data.library.isEmpty {Text("Save a workout to your library from the workout editor.")} } }
+ var library: some View { List { ForEach(data.library){ r in HStack{ RideCard(ride:r,lt1:lt1,lt2:lt2); Spacer(); Button("Schedule"){var copy=r;copy.id=UUID();copy.date=week;copy.completed=false;copy.actualMinutes=nil;copy.actualTSS=nil;copy.watts=[];copy.importedKey=nil;editing=copy} }.swipeActions{Button("Delete",role:.destructive){data.library.removeAll{$0.id==r.id};save()}} }; if data.library.isEmpty {Text("Save a workout to your library from the workout editor.")} } }
  var power: some View { PowerProfile(records:Binding(get:{data.profiles ?? PowerRecord.defaults},set:{data.profiles=$0;save()}), rival:Binding(get:{data.rivalName ?? "Rival"},set:{data.rivalName=$0;save()}), ownWeight:Binding(get:{data.ownWeight},set:{data.ownWeight=$0;save()}), rivalWeight:Binding(get:{data.rivalWeight},set:{data.rivalWeight=$0;save()}), rides:data.rides) }
 
  var races: some View { List { Button("Add event"){race=Race();addingRace=true}; ForEach(data.races.sorted{$0.date<$1.date}){r in HStack{Text(r.priority).bold();Text(r.name);Spacer();Text(r.date.formatted(date:.abbreviated,time:.omitted));Text("\(cal.dateComponents([.day],from:cal.startOfDay(for:Date()),to:cal.startOfDay(for:r.date)).day ?? 0) days")}.swipeActions{Button("Delete",role:.destructive){data.races.removeAll{$0.id==r.id};save()}}} } }
- var settings: some View { Form { TextField("LT1 (watts)",value:Binding(get:{lt1},set:{data.lt1=$0}),format:.number); TextField("LT2 (watts)",value:Binding(get:{lt2},set:{data.lt2=$0}),format:.number); Picker("Appearance",selection:$data.appearance){ForEach(["System","Light","Dark"],id:\.self){Text($0)}}.onChange(of:data.appearance){_ in save()}; Button("Save settings"){save()}.disabled(lt1<=0 || lt2<=lt1); Section("Power zones"){Text("Z1: below \(Int(lt1*0.75)) W");Text("Z2: to \(Int(lt1)) W");Text("Z3: to \(Int(lt1+(lt2-lt1)*2/3)) W");Text("Z4: to \(Int(lt2)) W");Text("Z5: above LT2")} } }
+ var settings: some View { Form { TextField("Base sleep target (minutes)",value:Binding(get:{data.sleepTarget ?? 480},set:{data.sleepTarget=$0}),format:.number); TextField("LT1 (watts)",value:Binding(get:{lt1},set:{data.lt1=$0}),format:.number); TextField("LT2 (watts)",value:Binding(get:{lt2},set:{data.lt2=$0}),format:.number); Picker("Appearance",selection:$data.appearance){ForEach(["System","Light","Dark"],id:\.self){Text($0)}}.onChange(of:data.appearance){_ in save()}; Button("Save settings"){save()}.disabled(lt1<=0 || lt2<=lt1); Section("Power zones"){Text("Z1: below \(Int(lt1*0.75)) W");Text("Z2: to \(Int(lt1)) W");Text("Z3: to \(Int(lt1+(lt2-lt1)*2/3)) W");Text("Z4: to \(Int(lt2)) W");Text("Z5: above LT2")} } }
 
 }
-struct RideCard: View { let ride:Ride; var body:some View { VStack(alignment:.leading){ Text(ride.name).font(.subheadline.bold()); Text(ride.kind).font(.caption2); Text(String(format:"%.0f min · %.0f TSS",ride.completed ? (ride.actualMinutes ?? ride.minutes) : ride.minutes,ride.tss)).font(.caption); GeometryReader{g in HStack(alignment:.bottom,spacing:1){ForEach(ride.steps){s in Rectangle().fill(ride.completed ? Color.green : Color.blue).frame(width:max(1,g.size.width*CGFloat(s.minutes/max(1,ride.minutes))-1),height:min(32,CGFloat(s.percent)/4))}}.frame(maxHeight:.infinity,alignment:.bottom)}.frame(height:32); Text(ride.completed ? "Completed" : "Planned").font(.caption2) }.padding(7).background((ride.completed ? Color.green : Color.blue).opacity(0.15),in:RoundedRectangle(cornerRadius:6)) } }
+struct RideCard: View { let ride:Ride; let lt1:Double; let lt2:Double; var body:some View { VStack(alignment:.leading){ Text(ride.name).font(.subheadline.bold()); Text(ride.kind).font(.caption2); Text(ride.trainingType ?? TrainingBands.suggest(ride,lt1:lt1,lt2:lt2)).font(.caption2); Text(String(format:"%.0f min · %.0f TSS",ride.completed ? (ride.actualMinutes ?? ride.minutes) : ride.minutes,ride.tss)).font(.caption); GeometryReader{g in HStack(alignment:.bottom,spacing:1){ForEach(ride.steps){s in Rectangle().fill(ride.completed ? Color.green : Color.blue).frame(width:max(1,g.size.width*CGFloat(s.minutes/max(1,ride.minutes))-1),height:min(32,CGFloat(s.percent)/4))}}.frame(maxHeight:.infinity,alignment:.bottom)}.frame(height:32); Text(ride.completed ? "Completed" : "Planned").font(.caption2) }.padding(7).background((ride.completed ? Color.green : Color.blue).opacity(0.15),in:RoundedRectangle(cornerRadius:6)) } }
 struct Editor: View { @State var ride:Ride; let ftp:Double; let lt1:Double; let onSave:(Ride)->Void; let onLibrary:(Ride)->Void; let onDelete:(UUID)->Void; @Environment(\.dismiss) var dismiss; @State private var exporting=false; @State private var savedLibrary=false
- var body:some View { NavigationStack { Form { Section("Workout"){TextField("Name",text:$ride.name);Picker("Activity",selection:Binding(get:{ride.kind},set:{ride.activity=$0})){ForEach(["Cycling","Indoor cycling","Cyclocross","Running","Strength"],id:\.self){Text($0)}};DatePicker("Date",selection:$ride.date,displayedComponents:.date);Toggle("Completed",isOn:$ride.completed);TextField("Notes",text:$ride.notes,axis:.vertical);if ride.isBike {Text(String(format:"%.0f min · IF %.2f · %.0f TSS",ride.minutes,ride.intensity,ride.tss))} else {Text(String(format:"%.0f min · %.0f TSS",ride.minutes,ride.tss))}; TextField("Planned TSS override",value:$ride.manualStress,format:.number); if ride.completed {TextField("Actual duration (min)",value:$ride.actualMinutes,format:.number);TextField("Actual TSS (optional)",value:$ride.actualTSS,format:.number)} }; if ride.isBike { Section("Fuelling"){ let carbs=ride.steps.reduce(0.0){$0 + $1.minutes/60 * ($1.percent*ftp/100 <= lt1 ? 45 : 60)}; Text(String(format:"%.0f g carbohydrate total",carbs)); Text("45 g/h easy · 60 g/h above LT1"); if let actual=ride.actualMinutes {Text(String(format:"Actual duration: %.0f min",actual))} }; Section("Intervals"){ForEach($ride.steps){$s in VStack(alignment:.leading){HStack{TextField("Minutes",value:$s.minutes,format:.number).keyboardType(.decimalPad);Text("min");TextField("LT2 %",value:$s.percent,format:.number).keyboardType(.decimalPad);Text("% LT2")};Text("\(Int(max(0,min(10000,ftp*s.percent/100)))) W").font(.caption)}}.onDelete{ride.steps.remove(atOffsets:$0)};Button("Add interval"){ride.steps.append(Step())};Button("Add 5 × 4 min VO2 set"){for _ in 0..<5 {ride.steps.append(Step(minutes:4,percent:115));ride.steps.append(Step(minutes:4,percent:50))}} } } else { Section("Session details"){ TextField("Duration (minutes)",value:Binding(get:{ride.minutes},set:{ride.steps=[Step(minutes:$0,percent:0)]}),format:.number); TextField("Distance (km, optional)",value:$ride.distanceKM,format:.number); TextField("Effort (1–10)",value:$ride.effort,format:.number); if ride.kind == "Strength" {TextField("Exercises, sets, reps and weights",text:Binding(get:{ride.strengthDetails ?? ""},set:{ride.strengthDetails=$0}),axis:.vertical)}; Text("Enter training stress manually; cycling power TSS is not used.").font(.caption) } }; Section {Button(savedLibrary ? "Saved to library" : "Save to library"){onLibrary(ride);savedLibrary=true};if ride.isBike {Button("Export Zwift ZWO"){exporting=true}};Button("Delete workout",role:.destructive){onDelete(ride.id)} } }.navigationTitle("Workout builder").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){ride.steps=ride.steps.filter{$0.minutes>0 && $0.percent>=0};onSave(ride)}.disabled(ride.name.isEmpty || ride.steps.contains{$0.minutes<=0 || $0.percent<0 || $0.percent>300} || (ride.manualStress ?? 0)<0 || (ride.actualTSS ?? 0)<0 || (ride.actualMinutes ?? 0)<0)}} }.fileExporter(isPresented:$exporting,document:ZWO(ride:ride,ratio:ftp/300),contentType:UTType(filenameExtension:"zwo") ?? .xml,defaultFilename:ride.name+".zwo"){_ in} }
+ var body:some View { NavigationStack { Form { Section("Workout"){TextField("Name",text:$ride.name);Picker("Activity",selection:Binding(get:{ride.kind},set:{ride.activity=$0})){ForEach(["Cycling","Indoor cycling","Cyclocross","Running","Strength"],id:\.self){Text($0)}};TrainingTypePicker(ride:$ride,lt1:lt1,lt2:ftp);DatePicker("Date",selection:$ride.date,displayedComponents:.date);Toggle("Completed",isOn:$ride.completed);TextField("Notes",text:$ride.notes,axis:.vertical);if ride.isBike {Text(String(format:"%.0f min · IF %.2f · %.0f TSS",ride.minutes,ride.intensity,ride.tss))} else {Text(String(format:"%.0f min · %.0f TSS",ride.minutes,ride.tss))}; TextField("Planned TSS override",value:$ride.manualStress,format:.number); if ride.completed {TextField("Actual duration (min)",value:$ride.actualMinutes,format:.number);TextField("Actual TSS (optional)",value:$ride.actualTSS,format:.number)} }; if ride.isBike { Section("Fuelling"){ let carbs=ride.steps.reduce(0.0){$0 + $1.minutes/60 * ($1.percent*ftp/100 <= lt1 ? 45 : 60)}; Text(String(format:"%.0f g carbohydrate total",carbs)); Text("45 g/h easy · 60 g/h above LT1"); if let actual=ride.actualMinutes {Text(String(format:"Actual duration: %.0f min",actual))} }; Section("Intervals"){ForEach($ride.steps){$s in VStack(alignment:.leading){HStack{TextField("Minutes",value:$s.minutes,format:.number).keyboardType(.decimalPad);Text("min");TextField("LT2 %",value:$s.percent,format:.number).keyboardType(.decimalPad);Text("% LT2")};Text("\(Int(max(0,min(10000,ftp*s.percent/100)))) W").font(.caption)}}.onDelete{ride.steps.remove(atOffsets:$0)};Button("Add interval"){ride.steps.append(Step())};Button("Add 5 × 4 min VO2 set"){for _ in 0..<5 {ride.steps.append(Step(minutes:4,percent:115));ride.steps.append(Step(minutes:4,percent:50))}} } } else { Section("Session details"){ TextField("Duration (minutes)",value:Binding(get:{ride.minutes},set:{ride.steps=[Step(minutes:$0,percent:0)]}),format:.number); TextField("Distance (km, optional)",value:$ride.distanceKM,format:.number); TextField("Effort (1–10)",value:$ride.effort,format:.number); if ride.kind == "Strength" {TextField("Exercises, sets, reps and weights",text:Binding(get:{ride.strengthDetails ?? ""},set:{ride.strengthDetails=$0}),axis:.vertical)}; Text("Enter training stress manually; cycling power TSS is not used.").font(.caption) } }; Section {Button(savedLibrary ? "Saved to library" : "Save to library"){onLibrary(ride);savedLibrary=true};if ride.isBike {Button("Export Zwift ZWO"){exporting=true}};Button("Delete workout",role:.destructive){onDelete(ride.id)} } }.navigationTitle("Workout builder").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){ride.steps=ride.steps.filter{$0.minutes>0 && $0.percent>=0};onSave(ride)}.disabled(ride.name.isEmpty || ride.steps.contains{$0.minutes<=0 || $0.percent<0 || $0.percent>300} || (ride.manualStress ?? 0)<0 || (ride.actualTSS ?? 0)<0 || (ride.actualMinutes ?? 0)<0)}} }.fileExporter(isPresented:$exporting,document:ZWO(ride:ride,ratio:ftp/300),contentType:UTType(filenameExtension:"zwo") ?? .xml,defaultFilename:ride.name+".zwo"){_ in} }
 }
 struct ZWO: FileDocument { static var readableContentTypes:[UTType]{[.xml]}; var text:String; init(ride:Ride,ratio:Double){let name=ride.name.replacingOccurrences(of:"&",with:"&amp;").replacingOccurrences(of:"<",with:"&lt;");text="<workout_file><author>CyclePlan</author><name>\(name)</name><sportType>bike</sportType><workout>"+ride.steps.map{"<SteadyState Duration=\"\(Int(max(1,$0.minutes*60)))\" Power=\"\($0.percent/100*ratio)\"/>"}.joined()+"</workout></workout_file>"};init(configuration:ReadConfiguration)throws{text=""};func fileWrapper(configuration:WriteConfiguration)throws->FileWrapper{FileWrapper(regularFileWithContents:Data(text.utf8))} }
 struct ImportError: LocalizedError { var errorDescription:String? { "Unsupported or invalid activity file." } }
@@ -128,7 +130,7 @@ struct WellnessEditor: View {
  let sleepOK=entry.sleep.map{$0.isFinite && $0>=0 && $0<=100} ?? true
  let hrvOK=entry.hrv.map{$0.isFinite && $0>0} ?? true
  let feelingOK=entry.feeling.map{$0.isFinite && $0>=1 && $0<=10 && $0.rounded()==$0} ?? true
- return sleepOK && hrvOK && feelingOK
+ return sleepOK && hrvOK && feelingOK && (entry.restingHR.map{$0.isFinite && $0>0 && $0<=250} ?? true)
  }
  var body:some View {
  NavigationStack { Form {
@@ -136,6 +138,7 @@ struct WellnessEditor: View {
  Section("Recovery metrics") {
  TextField("Sleep score (0–100)",value:$entry.sleep,format:.number).keyboardType(.decimalPad)
  TextField("HRV (ms)",value:$entry.hrv,format:.number).keyboardType(.decimalPad)
+ TextField("Resting heart rate (bpm)",value:$entry.restingHR,format:.number).keyboardType(.numberPad)
  TextField("Feeling (1–10)",value:$entry.feeling,format:.number).keyboardType(.numberPad)
  Text("Leave any metric blank if unavailable. Feeling: 1 = very poor, 10 = excellent.").font(.caption).foregroundStyle(.secondary)
  }
@@ -206,6 +209,84 @@ struct HRVMonitor: View {
  } else {Text("No sustained reduction flagged by this rule.").foregroundStyle(.secondary)}
  } else {Text("Building baseline: \(recent.count)/4 recent and \(base.count)/14 preceding readings required.")}
  Text("Advisory rule: 10% below the preceding 28-day mean. Not a validated medical threshold. Use consistent measurement conditions; illness, stress and measurement variation can affect HRV. Seek medical advice for persistent unexplained changes or symptoms.").font(.caption).foregroundStyle(.secondary)
+ }.padding().frame(maxWidth:.infinity,alignment:.leading).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
+ }
+}
+
+struct TrainingBands {
+ static let names = ["Recovery","Endurance","Low tempo","High tempo","Threshold","VO2 max","Anaerobic","Running","Strength","Unclassified"]
+ static func band(_ w:Double,lt1:Double,lt2:Double)->String {
+ if w < lt1*0.75 {return names[0]}; if w <= lt1 {return names[1]}; if w <= lt1+(lt2-lt1)/3 {return names[2]}; if w <= lt1+(lt2-lt1)*2/3 {return names[3]}; if w <= lt2 {return names[4]}; if w <= lt2*1.2 {return names[5]}; return names[6]
+ }
+ static func minutes(_ r:Ride,lt1:Double,lt2:Double)->[String:Double] {
+ var result:[String:Double]=[:]
+ if !r.isBike {return [r.kind:r.actualMinutes ?? r.minutes]}
+ if r.completed && !r.watts.isEmpty && r.sampleSeconds>0 {
+ for w in r.watts where w.isFinite && w>=0 {result[band(w,lt1:lt1,lt2:lt2),default:0] += r.sampleSeconds/60}
+ } else if !r.completed {for step in r.steps {result[band(step.percent*lt2/100,lt1:lt1,lt2:lt2),default:0] += step.minutes}}
+ else {result["Unclassified"]=r.actualMinutes ?? r.minutes}
+ return result
+ }
+ static func suggest(_ r:Ride,lt1:Double,lt2:Double)->String {
+ if !r.isBike{return r.kind}
+ let m=minutes(r,lt1:lt1,lt2:lt2)
+ // Prefer a meaningful harder block over warm-up/recovery time.
+ for name in names.prefix(7).reversed() where (m[name] ?? 0)>=max(1,(m.values.reduce(0,+))*0.10) {return name}
+ return m.max(by:{$0.value<$1.value})?.key ?? "Unclassified"
+ }
+}
+struct TrainingTypePicker: View {
+ @Binding var ride:Ride; let lt1:Double; let lt2:Double
+ var body:some View {
+ Picker("Training focus",selection:Binding(get:{ride.trainingType ?? "Automatic"},set:{ride.trainingType=$0 == "Automatic" ? nil:$0})) {
+ Text("Automatic").tag("Automatic")
+ ForEach(TrainingBands.names,id:\.self){Text($0).tag($0)}
+ }
+ Text("Suggested: "+TrainingBands.suggest(ride,lt1:lt1,lt2:lt2)).font(.caption)
+ }
+}
+struct DistributionView: View {
+ let rides:[Ride]; let lt1:Double; let lt2:Double
+ @State private var period=7; @State private var byFocus=false
+ var totals:[String:Double] {
+ let cal=Calendar(identifier:.iso8601); let today=cal.startOfDay(for:Date())
+ let start=period==7 ? (cal.dateInterval(of:.weekOfYear,for:today)?.start ?? today) : (cal.date(byAdding:.day,value:1-period,to:today) ?? today)
+ var sums:[String:Double]=[:]
+ for r in rides where r.completed && r.date>=start && r.date<=Date() {
+ if byFocus {sums[r.trainingType ?? TrainingBands.suggest(r,lt1:lt1,lt2:lt2),default:0] += r.actualMinutes ?? r.minutes}
+ else {for (key,value) in TrainingBands.minutes(r,lt1:lt1,lt2:lt2){sums[key,default:0] += value}}
+ }; return sums
+ }
+ var body:some View {ScrollView {VStack(alignment:.leading,spacing:16){
+ Picker("Period",selection:$period){Text("This week").tag(7);Text("30 days").tag(30);Text("90 days").tag(90);Text("Year").tag(365)}.pickerStyle(.segmented)
+ Toggle("Group by session focus (including overrides)",isOn:$byFocus)
+ let values=totals
+ Chart(TrainingBands.names,id:\.self){name in BarMark(x:.value("Hours",(values[name] ?? 0)/60),y:.value("Type",name))}.frame(height:340)
+ ForEach(TrainingBands.names,id:\.self){name in HStack{Text(name);Spacer();Text(String(format:"%.1f h",(values[name] ?? 0)/60))}}
+ Text(byFocus ? "Entire session duration grouped by training focus." : "Recorded power time, assuming uniform samples. Completed rides without power are unclassified; manual focus does not alter measured zone time.").font(.caption).foregroundStyle(.secondary)
+ }.padding()}}
+}
+struct SleepAdvice: View {
+ let entries:[Wellness]; let rides:[Ride]; let baseMinutes:Double
+ func change(_ key:KeyPath<Wellness,Double?>)->Double? {
+ let cal=Calendar.current;let today=cal.startOfDay(for:Date());let recent=cal.date(byAdding:.day,value:-6,to:today)!;let baseline=cal.date(byAdding:.day,value:-28,to:recent)!
+ let a=entries.filter{$0.date>=recent && cal.startOfDay(for:$0.date)<=today}.compactMap{$0[keyPath:key]}.filter{$0.isFinite && $0>0}
+ let b=entries.filter{$0.date>=baseline && $0.date<recent}.compactMap{$0[keyPath:key]}.filter{$0.isFinite && $0>0}
+ guard a.count>=4,b.count>=14 else{return nil};return (a.reduce(0,+)/Double(a.count))/(b.reduce(0,+)/Double(b.count))-1
+ }
+ var load:(Double,Double) {
+ let cal=Calendar.current;let today=cal.startOfDay(for:Date());var atl=0.0;var ctl=0.0
+ for offset in -90...0 {let day=cal.date(byAdding:.day,value:offset,to:today)!;let stress=rides.filter{$0.completed && $0.date<=Date() && cal.isDate($0.date,inSameDayAs:day)}.reduce(0.0){$0+max(0,$1.tss)};atl += (stress-atl)*(1-exp(-1.0/7));ctl += (stress-ctl)*(1-exp(-1.0/42))};return (atl,ctl)
+ }
+ var body:some View {
+ let hrv=change(\.hrv);let rhr=change(\.restingHR);let (atl,ctl)=load
+ let low=(hrv ?? 0)<=(-0.10);let high=atl>=ctl+10;let elevated=(rhr ?? 0)>=0.10
+ let extra=(low ? 20:0)+(high ? 20:0)+(elevated ? 10:0)
+ let base=baseMinutes.isFinite ? min(600,max(420,baseMinutes)):480
+ let target=Int(min(600,base+Double(extra)))
+ VStack(alignment:.leading,spacing:8){Text("Tonight’s sleep target").font(.headline);Text("\(target/60)h \(target%60)m").font(.largeTitle.bold());Text(String(format:"Completed-load ATL %.1f · CTL %.1f",atl,ctl))
+ if low {Text("HRV below baseline: consider extra recovery and easier training.")};if high {Text("Short-term fatigue elevated relative to fitness.")};if elevated {Text("Resting heart rate elevated relative to baseline.")};if hrv==nil || rhr==nil {Text("Building wellness baseline; missing metrics do not trigger adjustments.").foregroundStyle(.secondary)}
+ Text("Planning heuristic: +20 min for HRV down 10%, +20 min for ATL at least 10 above CTL, +10 min for resting HR up 10%. Not a medical or precise sleep prescription. Persistent changes or symptoms warrant medical advice.").font(.caption).foregroundStyle(.secondary)
  }.padding().frame(maxWidth:.infinity,alignment:.leading).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
  }
 }
