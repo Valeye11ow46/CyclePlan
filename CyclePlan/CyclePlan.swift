@@ -13,7 +13,7 @@ struct Ride: Codable, Identifiable { var id = UUID(); var name = "Endurance"; va
 }
 struct Race: Codable, Identifiable { var id = UUID(); var name = ""; var date = Date(); var priority = "A" }
 struct Wellness: Codable, Identifiable { var id = UUID(); var date = Date(); var sleep: Double?; var hrv: Double?; var feeling: Double?; var restingHR: Double?; var weight: Double?; var sleepMinutes: Double?; var soreness: Double?; var lifeStress: Double?; var motivation: Double?; var ill: Bool?; var notes = "" }
-struct DataStore: Codable { var indoorReduction: Double?; var indoorCoach: Bool?; var physiologyVersion: Int?; var hrHigh: Double?; var exercises: [ExerciseItem]?; var hrRecovery: Double?; var hrTempo: Double?; var weeklyBudget: Double?; var hrLT1: Double?; var hrLT2: Double?; var vo2max: Double?; var mapWatts: Double?; var sleepTarget: Double?; var wellness: [Wellness]?; var profiles: [PowerRecord]?; var rivalName: String?; var ownWeight: Double?; var rivalWeight: Double?; var ftp = 300.0; var lt1: Double?; var lt2: Double?; var appearance = "System"; var rides: [Ride] = []; var library: [Ride] = []; var races: [Race] = [] }
+struct DataStore: Codable { var performanceTarget: Double?; var recoveryWeek: Bool?; var indoorReduction: Double?; var indoorCoach: Bool?; var physiologyVersion: Int?; var hrHigh: Double?; var exercises: [ExerciseItem]?; var hrRecovery: Double?; var hrTempo: Double?; var weeklyBudget: Double?; var hrLT1: Double?; var hrLT2: Double?; var vo2max: Double?; var mapWatts: Double?; var sleepTarget: Double?; var wellness: [Wellness]?; var profiles: [PowerRecord]?; var rivalName: String?; var ownWeight: Double?; var rivalWeight: Double?; var ftp = 300.0; var lt1: Double?; var lt2: Double?; var appearance = "System"; var rides: [Ride] = []; var library: [Ride] = []; var races: [Race] = [] }
 struct Point: Identifiable { var id: Date; var ctl: Double; var atl: Double; var form: Double }
 @main struct CyclePlanApp: App { var body: some Scene { WindowGroup { MainView() } } }
 struct MainView: View {
@@ -89,7 +89,7 @@ struct MainView: View {
  var power: some View { PowerProfile(records:Binding(get:{data.profiles ?? PowerRecord.defaults},set:{data.profiles=$0;save()}), rival:Binding(get:{data.rivalName ?? "Rival"},set:{data.rivalName=$0;save()}), ownWeight:Binding(get:{data.ownWeight},set:{data.ownWeight=$0;save()}), rivalWeight:Binding(get:{data.rivalWeight},set:{data.rivalWeight=$0;save()}), rides:data.rides) }
 
  var races: some View { List { Button("Add event"){race=Race();addingRace=true}; ForEach(data.races.sorted{$0.date<$1.date}){r in HStack{Text(r.priority).bold();Text(r.name);Spacer();Text(r.date.formatted(date:.abbreviated,time:.omitted));Text("\(cal.dateComponents([.day],from:cal.startOfDay(for:Date()),to:cal.startOfDay(for:r.date)).day ?? 0) days")}.swipeActions{Button("Delete",role:.destructive){data.races.removeAll{$0.id==r.id};save()}}} } }
- var settings: some View { Form { Section("Physiology") { TextField("LT1 heart rate (bpm)",value:Binding(get:{data.hrLT1 ?? 134},set:{data.hrLT1=$0}),format:.number); TextField("LT2 heart rate (bpm)",value:Binding(get:{data.hrLT2 ?? 160},set:{data.hrLT2=$0}),format:.number); TextField("VO2 max (mL/kg/min)",value:Binding(get:{data.vo2max ?? 75},set:{data.vo2max=$0}),format:.number); TextField("MAP (W)",value:Binding(get:{data.mapWatts ?? 383},set:{data.mapWatts=$0}),format:.number) }; TextField("Base sleep target (minutes)",value:Binding(get:{data.sleepTarget ?? 480},set:{data.sleepTarget=$0}),format:.number); TextField("LT1 (watts)",value:Binding(get:{lt1},set:{data.lt1=$0}),format:.number); TextField("LT2 (watts)",value:Binding(get:{lt2},set:{data.lt2=$0}),format:.number); Picker("Appearance",selection:$data.appearance){ForEach(["System","Light","Dark"],id:\.self){Text($0)}}.onChange(of:data.appearance){_ in save()}; Button("Save settings"){save()}.disabled(lt1<=0 || lt2<=lt1 || (data.hrLT1 ?? 134)<=0 || (data.hrLT2 ?? 160)<=(data.hrLT1 ?? 134) || (data.mapWatts ?? 383)<=0 || (data.vo2max ?? 75)<=0 || !data.validHR || (data.weeklyBudget ?? 10)<=0); Section("Heart rate zones"){ TextField("Z1 upper boundary",value:Binding(get:{data.hrRecovery ?? 121},set:{data.hrRecovery=$0}),format:.number); Text("Z2 upper: \(data.hrLT1 ?? 134, specifier: "%.0f") bpm"); TextField("Z3 upper boundary",value:Binding(get:{data.hrTempo ?? 154},set:{data.hrTempo=$0}),format:.number); Text("Z4 upper: \(data.hrLT2 ?? 160, specifier: "%.0f") bpm"); TextField("Z5 upper boundary",value:Binding(get:{data.hrHigh ?? 174},set:{data.hrHigh=$0}),format:.number); Text("Z6: above Z5"); Text("Save settings above to persist changes.").font(.caption) }; Section("Indoor cycling"){Slider(value:Binding(get:{data.indoorReduction ?? 20},set:{data.indoorReduction=$0}),in:0...50,step:5);Text("Indoor reduction: \(data.indoorReduction ?? 20, specifier: "%.0f") W");Toggle("Coach prescribes indoor rides",isOn:Binding(get:{data.indoorCoach ?? false},set:{data.indoorCoach=$0}));Button("Save indoor settings"){save()}}; Section("Coaching"){TextField("Maximum weekly hours",value:Binding(get:{data.weeklyBudget ?? 10},set:{data.weeklyBudget=$0}),format:.number)}; Section("Power zones"){Text("Z1: below \(Int(lt1*180/220)) W");Text("Z2: to \(Int(lt1)) W");Text("Z3: to \(Int(lt1+(lt2-lt1)*2/3)) W");Text("Z4: to \(Int(lt2)) W");Text("Z5: to \(Int(lt2*320/280)) W");Text("Z6: above Z5")} } }
+ var settings: some View { Form { Section("Physiology") { TextField("LT1 heart rate (bpm)",value:Binding(get:{data.hrLT1 ?? 134},set:{data.hrLT1=$0}),format:.number); TextField("LT2 heart rate (bpm)",value:Binding(get:{data.hrLT2 ?? 160},set:{data.hrLT2=$0}),format:.number); TextField("VO2 max (mL/kg/min)",value:Binding(get:{data.vo2max ?? 75},set:{data.vo2max=$0}),format:.number); TextField("MAP (W)",value:Binding(get:{data.mapWatts ?? 383},set:{data.mapWatts=$0}),format:.number) }; TextField("Base sleep target (minutes)",value:Binding(get:{data.sleepTarget ?? 480},set:{data.sleepTarget=$0}),format:.number); TextField("LT1 (watts)",value:Binding(get:{lt1},set:{data.lt1=$0}),format:.number); TextField("LT2 (watts)",value:Binding(get:{lt2},set:{data.lt2=$0}),format:.number); Picker("Appearance",selection:$data.appearance){ForEach(["System","Light","Dark"],id:\.self){Text($0)}}.onChange(of:data.appearance){_ in save()}; Button("Save settings"){save()}.disabled(lt1<=0 || lt2<=lt1 || (data.hrLT1 ?? 134)<=0 || (data.hrLT2 ?? 160)<=(data.hrLT1 ?? 134) || (data.mapWatts ?? 383)<=0 || (data.vo2max ?? 75)<=0 || !data.validHR || (data.weeklyBudget ?? 10)<=0); Section("Heart rate zones"){ TextField("Z1 upper boundary",value:Binding(get:{data.hrRecovery ?? 121},set:{data.hrRecovery=$0}),format:.number); Text("Z2 upper: \(data.hrLT1 ?? 134, specifier: "%.0f") bpm"); TextField("Z3 upper boundary",value:Binding(get:{data.hrTempo ?? 154},set:{data.hrTempo=$0}),format:.number); Text("Z4 upper: \(data.hrLT2 ?? 160, specifier: "%.0f") bpm"); TextField("Z5 upper boundary",value:Binding(get:{data.hrHigh ?? 174},set:{data.hrHigh=$0}),format:.number); Text("Z6: above Z5"); Text("Save settings above to persist changes.").font(.caption) }; Section("Indoor cycling"){Slider(value:Binding(get:{data.indoorReduction ?? 20},set:{data.indoorReduction=$0}),in:0...50,step:5);Text("Indoor reduction: \(data.indoorReduction ?? 20, specifier: "%.0f") W");Toggle("Coach prescribes indoor rides",isOn:Binding(get:{data.indoorCoach ?? false},set:{data.indoorCoach=$0}));Button("Save indoor settings"){save()}}; Section("Coaching"){Stepper("Target: \(data.performanceTarget ?? 16, specifier: "%.0f") h/week",value:Binding(get:{data.performanceTarget ?? 16},set:{data.performanceTarget=$0}),in:15...20,step:1);Toggle("Recovery week",isOn:Binding(get:{data.recoveryWeek ?? false},set:{data.recoveryWeek=$0}));Text("Target includes strength; recovery and recent history may lower the prescription.");Button("Save coaching settings"){save()}}; Section("Power zones"){Text("Z1: below \(Int(lt1*180/220)) W");Text("Z2: to \(Int(lt1)) W");Text("Z3: to \(Int(lt1+(lt2-lt1)*2/3)) W");Text("Z4: to \(Int(lt2)) W");Text("Z5: to \(Int(lt2*320/280)) W");Text("Z6: above Z5")} } }
 
 }
 struct RideCard: View { let ride:Ride; let lt1:Double; let lt2:Double; var body:some View { VStack(alignment:.leading){ Text(ride.name).font(.subheadline.bold()); Text(ride.kind).font(.caption2); Text(ride.trainingType ?? TrainingBands.suggest(ride,lt1:lt1,lt2:lt2)).font(.caption2); Text(String(format:"%.0f min · %.0f TSS",ride.completed ? (ride.actualMinutes ?? ride.minutes) : ride.minutes,ride.tss)).font(.caption); GeometryReader{g in HStack(alignment:.bottom,spacing:1){ForEach(ride.steps){s in Rectangle().fill(ride.completed ? Color.green : Color.blue).frame(width:max(1,g.size.width*CGFloat(s.minutes/max(1,ride.minutes))-1),height:min(32,CGFloat(s.percent)/4))}}.frame(maxHeight:.infinity,alignment:.bottom)}.frame(height:32); Text(ride.completed ? "Completed" : "Planned").font(.caption2) }.padding(7).background((ride.completed ? Color.green : Color.blue).opacity(0.15),in:RoundedRectangle(cornerRadius:6)) } }
@@ -390,68 +390,79 @@ struct CoachView: View {
  func generate(){
  resetDraft(); guard ready,confirmed else{return}; if (data.wellness ?? []).max(by:{$0.date<$1.date})?.ill == true {explanation="Illness logged: defer training prescription until recovered.";return}
  let current=points.last{$0.id<today}; let ctl=current?.ctl ?? 0; let atl=current?.atl ?? 0
- let low=avg(recent)<avg(baseline)*0.9; let latest=recent.max{$0.date<$1.date}
- let tired=(latest?.ill ?? false) || (latest?.soreness ?? 0)>=7 || (latest?.lifeStress ?? 0)>=8 || (latest?.sleepMinutes ?? 480)<360 || low || (ctl>0 && atl>ctl*1.2) || (latest?.feeling ?? 10)<=4 || (latest?.sleep ?? 100)<60
- let hours=history.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}/60/6
- let end=cal.date(byAdding:.day,value:8,to:today)!
- let raceNear=data.races.contains{$0.date>=today && $0.date<end}
- let reduce=tired || raceNear
- let budget=max(0,min(hours*(reduce ? 0.65:1.0),data.weeklyBudget ?? 10))*60
- let start=cal.date(byAdding:.day,value:1,to:today)!
- let existing=data.rides.filter{$0.date>=start && $0.date<end && (mode=="Fill empty days" || protected($0.date) || (mode=="Adapt existing plan" && !$0.isBike))}.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}
+ let low=avg(recent)<avg(baseline)*0.9
+ let latest=(data.wellness ?? []).filter{$0.date<=Date()}.max{$0.date<$1.date}
+ let tired=low || (ctl>0 && atl>ctl*1.2) || (latest?.soreness ?? 0)>=7 || (latest?.lifeStress ?? 0)>=8 || (latest?.sleepMinutes ?? 480)<360 || (latest?.feeling ?? 10)<=4 || (latest?.sleep ?? 100)<60
+ let recovery=data.recoveryWeek ?? false
+ let reduce=tired || recovery
+ func volume(_ from:Int,_ to:Int)->Double {history.filter{$0.date>=ago(from) && $0.date<ago(to)}.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}/60}
+ let last=volume(7,0);let prior=volume(14,7);let hours=(last+prior)/2
+ let target=max(15,min(20,data.performanceTarget ?? 16))
+ let sustainable=min(target,min(last+1,hours+1.5))
+ let budget=max(0,(reduce ? min(last,hours)*0.65:sustainable))*60
+ let start=cal.date(byAdding:.day,value:1,to:today)!;let end=cal.date(byAdding:.day,value:8,to:today)!
+ let dates=(1...7).map{cal.date(byAdding:.day,value:$0,to:today)!}
+ let upcoming=data.rides.filter{$0.date>=start && $0.date<end}
+ let races=data.races.filter{$0.date>=start && $0.date<end}
+ func hard(_ r:Ride)->Bool {let label=(r.name+" "+(r.trainingType ?? "")).lowercased();return r.isBike && (label.contains("race") || label.contains("vo2") || label.contains("lt2") || label.contains("intense") || label.contains("threshold") || r.steps.contains{$0.percent>=100}) && !label.contains("lt1")}
+ func keep(_ r:Ride)->Bool {protected(r.date) || mode=="Fill empty days" || r.kind=="Strength" || !r.isBike || hard(r)}
+ let retained=upcoming.filter{keep($0)}
+ let unloggedRaces=races.filter{race in !retained.contains{cal.isDate($0.date,inSameDayAs:race.date) && $0.isBike}}
+ let existing=retained.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}+Double(unloggedRaces.count)*120
  var remaining=max(0,budget-existing)
- let threshold=max(1,data.lt2 ?? 280); let aerobic=data.lt1 ?? 220
+ let threshold=max(1,data.lt2 ?? 280);let aerobic=data.lt1 ?? 220
  func step(_ minutes:Double,_ watts:Double)->Step {Step(minutes:minutes,percent:watts/threshold*100)}
  let longest=history.filter{$0.isBike}.map{$0.actualMinutes ?? $0.minutes}.max() ?? 60
- let lt1Count=history.filter{$0.name.contains("LT1")}.count
- let lt2Count=history.filter{$0.name.contains("LT2")}.count
- explanation=String(format:"LT1 priority · recent %.1f h/week · CTL %.0f · ATL %.0f. %@",hours,ctl,atl,reduce ? "Reduced load: recovery or race proximity":"Threshold development; no routine VO2 intervals")
- for offset in 1...7 {
- let date=cal.date(byAdding:.day,value:offset,to:today)!
+ let longCap=min(360,max(90,longest+(reduce ? 0:30)))
+ let available=dates.filter{date in !protected(date) && (mode != "Fill empty days" || entries(date).isEmpty) && !retained.contains{cal.isDate($0.date,inSameDayAs:date) && hard($0)}}
+ let rest=available.first{date in entries(date).isEmpty && !retained.contains{cal.isDate($0.date,inSameDayAs:date)}}
+ let hasRest=upcoming.contains{$0.isRest}
+ let restDate=hasRest ? nil : (rest ?? available.first{date in !retained.contains{cal.isDate($0.date,inSameDayAs:date)}})
+ let riding=available.filter{$0 != restDate}
+ let hardExists = !races.isEmpty || retained.contains{hard($0)}
+ let strengthExists=retained.contains{$0.kind=="Strength"}
+ let strengthDate=(!reduce && !strengthExists && remaining>=120) ? riding.first : nil
+ if strengthDate != nil {remaining-=60}
+ func nearRace(_ date:Date)->Bool {races.contains{abs(cal.dateComponents([.day],from:date,to:cal.startOfDay(for:$0.date)).day ?? 99)<=1} || retained.contains{hard($0) && abs(cal.dateComponents([.day],from:date,to:cal.startOfDay(for:$0.date)).day ?? 99)<=1}}
+ let lt1Date = reduce ? nil : riding.first{!nearRace($0) && $0 != strengthDate}
+ let hardDate = (reduce || hardExists) ? nil : riding.last{date in date != lt1Date && date != strengthDate && (lt1Date.map{abs(cal.dateComponents([.day],from:$0,to:date).day ?? 0)>=2} ?? true)}
+ let longDate=riding.reversed().first{!nearRace($0) && $0 != hardDate && $0 != lt1Date && $0 != strengthDate}
+ explanation=String(format:"Performance target %.0f h · last complete 7 days %.1f h · prior %.1f h · CTL %.0f · ATL %.0f. %@",target,last,prior,ctl,atl,reduce ? "Reduced load: recovery indicators or recovery week. Existing hard sessions require manual review.":"LT1 + one race/intense stimulus + strength; endurance supplies remaining volume.")
+ if !unloggedRaces.isEmpty {explanation += " Race dates without workouts reserve 2 h each; edit actual race duration manually."}
+ if existing>budget {explanation += " Protected/retained volume exceeds budget; review existing sessions manually."}
+ for date in dates {
  let old=entries(date)
- if protected(date) {review.append("\(dateLabel(date)) · Protected: race, rest or completed activity");continue}
- if mode=="Fill empty days" && !old.isEmpty {review.append("\(dateLabel(date)) · Existing plan retained");continue}
- if mode=="Adapt existing plan" && !old.isEmpty {
- for r in old {
- guard r.isBike else {review.append("\(dateLabel(date)) · Retain \(r.name)");continue}
- let cap=min(remaining,r.minutes*(reduce ? 0.65:1.0))
- if cap>=r.minutes && !reduce {remaining-=r.minutes;review.append("\(dateLabel(date)) · Retain \(r.name)");continue}
- var revised=r
- if cap<30 {revised=Ride(name:"Coach recovery rest",date:r.date,steps:[],activity:"Rest",trainingType:"Rest")}
- else {let scale=cap/max(1,r.minutes);revised.steps=r.steps.map{original in var st=original;st.minutes*=scale;if reduce {st.percent=min(st.percent,aerobic*0.85/threshold*100)};return st};if reduce {revised.name="Coach easy · "+r.name;revised.trainingType="Endurance"};revised.manualStress=nil;revised.actualTSS=nil;remaining-=revised.minutes}
- removed.insert(r.id);draft.append(revised);review.append("\(dateLabel(date)) · \(r.name) (\(Int(r.minutes)) min) → \(revised.name) (\(Int(revised.minutes)) min)")
- };continue
- }
- if mode=="Replace planned workouts" {for r in old {removed.insert(r.id);review.append("\(dateLabel(date)) · Replace \(r.name) (\(Int(r.minutes)) min)")}}
- if offset==2 || offset==5 || remaining<30 || (reduce && offset%2==0) {draft.append(Ride(name:"Rest day",date:date,steps:[],activity:"Rest",trainingType:"Rest"));continue}
- let cap=min(remaining,offset==6 ? min(180,longest+15):75)
- var steps=[step(cap,aerobic*(reduce ? 0.78:0.88))]; var name="Coach endurance"; var focus="Endurance"
- if !reduce && offset==1 && cap>=56 {
- let reps=lt2Count>=4 ? 4:3; let work=lt2Count>=8 ? 10.0:8.0
- var set=[step(10,aerobic*0.75)]
- for i in 0..<reps {set.append(step(work,threshold));if i<reps-1 {set.append(step(work/2,aerobic*0.65))}}
- set.append(step(10,aerobic*0.7));if set.reduce(0,{$0+$1.minutes})<=cap {steps=set;name="Coach LT2 blocks";focus="Threshold"}
- } else if !reduce && offset==4 && cap>=50 {
- let reps=lt1Count>=3 ? 3:2;let work=lt1Count>=6 ? 15.0:10.0
- var set=[step(10,aerobic*0.8)]
- for i in 0..<reps {set.append(step(work,aerobic));if i<reps-1 {set.append(step(10,aerobic*0.65))}}
- set.append(step(10,aerobic*0.75));if set.reduce(0,{$0+$1.minutes})<=cap {steps=set;name="Coach LT1 blocks"}
- }
+ if !available.contains(date) {review.append("\(dateLabel(date)) · Existing/protected entries retained");continue}
+ let replaceable=old.filter{!keep($0)}
+ if date==restDate {for r in replaceable {removed.insert(r.id)};draft.append(Ride(name:"Rest day",date:date,steps:[],activity:"Rest",trainingType:"Rest"));continue}
+ if date==strengthDate {draft.append(Ride(name:"Coach strength · 60 min",date:date,steps:[Step(minutes:60,percent:0)],activity:"Strength",trainingType:"Strength"))}
+ let future=riding.filter{$0>=date}.count
+ let limit=date==longDate ? longCap : min(240,longCap)
+ let desired=remaining/Double(max(1,future))*(date==longDate ? 1.4:1)
+ let cap=min(remaining,min(limit,desired))
+ if cap<30 {if !replaceable.isEmpty && date != strengthDate && !retained.contains(where:{cal.isDate($0.date,inSameDayAs:date)}) {for r in replaceable {removed.insert(r.id)};draft.append(Ride(name:"Coach recovery rest",date:date,steps:[],activity:"Rest",trainingType:"Rest"));review.append("\(dateLabel(date)) · Replace cycling with rest: budget exhausted")};continue}
+ var steps=[step(cap,aerobic*(reduce ? 0.78:0.88))];var name="Coach endurance";var focus="Endurance"
+ if date==lt1Date && cap>=65 {steps=[step(15,aerobic*0.8),step(15,aerobic),step(5,aerobic*0.65),step(15,aerobic),step(5,aerobic*0.65),step(15,aerobic)];if cap>=80 {steps.append(step(cap-70,aerobic*0.85));name="Coach LT1 · 3 × 15 min"} else {steps=[step(cap,aerobic*0.88)]}}
+ if date==hardDate && cap>=60 {steps=[step(15,aerobic*0.8)];for _ in 0..<3 {steps.append(step(8,threshold));steps.append(step(4,aerobic*0.65))};steps.append(step(cap-51,aerobic*0.8));name="Coach LT2 · 3 × 8 min";focus="Threshold"}
+ if date==longDate {name="Coach aerobic durability"}
+ if mode=="Adapt existing plan",replaceable.count==1,let r=replaceable.first,!reduce,date != lt1Date,date != hardDate,r.minutes<=cap,!hard(r),!r.name.lowercased().contains("lt1") {remaining-=r.minutes;review.append("\(dateLabel(date)) · Retain \(r.name)");continue}
+ for r in replaceable {removed.insert(r.id);review.append("\(dateLabel(date)) · Replace \(r.name) (\(Int(r.minutes)) min) with \(name)")}
  let ride=Ride(name:name,date:date,steps:steps,activity:(data.indoorCoach ?? false) ? "Indoor cycling" : "Cycling",trainingType:focus,indoorOffset:data.indoorReduction ?? 20);remaining-=ride.minutes;draft.append(ride)
  }
+ explanation += String(format:" Unallocated %.1f h (availability or ride caps).",remaining/60)
  snapshot=fingerprint()
  explanation += String(format:" · Budget %.1f h; retained %.1f h.",budget/60,existing/60)
  if draft.isEmpty {explanation += " No changes proposed: all days are occupied/protected or existing sessions can be retained. Try another mode if appropriate."}
  }
 
  var body:some View {ScrollView{VStack(alignment:.leading,spacing:14){
- Text("Adaptive coaching preview").font(.title2.bold())
+ Text("Performance coaching preview").font(.title2.bold())
  Text("Conservative rules, not a validated coach. Import complete history and log rest days consistently.")
  Text("Completed sessions: \(history.count)/12 · baseline HRV days: \(count(baseline))/14 · recent HRV days: \(count(recent))/4")
  Text(ready ? "Minimum data gate met":"Collecting data: requires at least 28 days of workout history and sufficient HRV readings.")
  Toggle("I have no illness symptoms and my recent training history is complete",isOn:$confirmed).onChange(of:confirmed){_ in resetDraft()}
  Picker("Coaching mode",selection:$mode){ForEach(["Fill empty days","Adapt existing plan","Replace planned workouts"],id:\.self){Text($0)}}.pickerStyle(.segmented).onChange(of:mode){_ in resetDraft()}
- Text(mode=="Fill empty days" ? "Preserve all existing entries." : mode=="Adapt existing plan" ? "Retain suitable workouts; shorten or ease cycling sessions when needed. Non-cycling sessions are retained." : "Replace uncompleted workouts on unprotected dates with a fresh plan.").font(.caption)
+ Text(mode=="Fill empty days" ? "Preserve all existing entries." : mode=="Adapt existing plan" ? "Retain suitable workouts; review cycling changes. Strength, hard sessions and protected dates are retained." : "Replace eligible cycling workouts; retain strength, hard sessions and protected dates.").font(.caption)
  Button("Generate seven-day draft"){generate()}.disabled(!ready || !confirmed)
  Text(explanation)
  if !review.isEmpty {Text("Calendar review").font(.headline);ForEach(Array(review.enumerated()),id:\.offset){item in Text(item.element).font(.subheadline)}}
@@ -488,5 +499,5 @@ struct AdvancedInsights: View {
  var best:Double?;for r in rides {let t=r.trace;guard t.count>1 else{continue};var work=0.0;var queue:[Double]=[];var sum=0.0;for i in 0..<(t.count-1) {let dt=t[i+1].time-t[i].time;guard abs(dt-1)<0.1,let p=t[i].power,p>=0 else{queue=[];sum=0;continue};if work>=energy {queue.append(p);sum+=p;if queue.count>duration {sum-=queue.removeFirst()};if queue.count==duration {best=max(best ?? 0,sum/Double(duration))}};work+=p*dt/1000}}
  return best
  }
- var body:some View {ScrollView {VStack(alignment:.leading,spacing:16){Toggle("Indoor rides only",isOn:$indoor);Text("HR near LT1").font(.headline);Chart(efficiency){m in PointMark(x:.value("Date",m.id),y:.value("HR",m.value))}.frame(height:200);Text("Exploratory sample average within 10 W of LT1; not a validated steady-state test.").font(.caption);Text("Fatigue resistance").font(.headline);ForEach([0,500,1000,1500,2000],id:\.self){kj in VStack(alignment:.leading){Text("After \(kj) kJ").bold();ForEach([60,300,1200],id:\.self){seconds in HStack{Text("\(seconds/60) min");Spacer();Text(bestAfter(Double(kj),seconds).map{String(format:"%.0f W",$0)} ?? "Unavailable")}}}};Text("Only contiguous one-second power samples qualify; work is recorded mechanical work, not glycogen depletion.").font(.caption)}.padding()}}
+ var body:some View {ScrollView {VStack(alignment:.leading,spacing:16){Toggle("Indoor rides only",isOn:$indoor);Text("HR near LT1").font(.headline);Chart(efficiency){m in PointMark(x:.value("Date",m.id),y:.value("HR",m.value))}.frame(height:200);Text("Exploratory sample average within 10 W of LT1; not a validated steady-state test.").font(.caption);Text("Fatigue resistance").font(.headline);ForEach([0,500,1000,1500,2000,2500,3000,3500,4000],id:\.self){kj in VStack(alignment:.leading){Text("After \(kj) kJ").bold();if let weight=data.ownWeight,weight>0 {Text("\(Double(kj)/weight, specifier: "%.1f") kJ/kg at current weight").font(.caption)};ForEach([60,300,1200],id:\.self){seconds in HStack{Text("\(seconds/60) min");Spacer();Text(bestAfter(Double(kj),seconds).map{String(format:"%.0f W",$0)} ?? "Unavailable")}}}};Text("Only contiguous one-second power samples qualify; work is recorded mechanical work, not glycogen depletion.").font(.caption)}.padding()}}
 }
