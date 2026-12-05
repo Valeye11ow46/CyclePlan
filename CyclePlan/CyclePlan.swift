@@ -26,7 +26,7 @@ struct MainView: View {
  var start: Date { cal.dateInterval(of:.weekOfYear,for:week)!.start }
  var days: [Date] { (0..<7).compactMap{cal.date(byAdding:.day,value:$0,to:start)} }
  var weekly: [Ride] { data.rides.filter { cal.isDate($0.date,equalTo:week,toGranularity:.weekOfYear) } }
- var body: some View { NavigationSplitView { List(["Calendar","Fitness","Annual","Distribution","Wellness","Library","Power","Races","Exercises","Coach","Insights","Passport","Settings"],id:\.self,selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})){ item in Label(item,systemImage: icon(item)).tag(item) }.navigationTitle("CyclePlan") } detail: { VStack { switch tab { case "Fitness": fitness; case "Annual": annual; case "Distribution": DistributionView(rides:data.rides,lt1:lt1,lt2:lt2,hrBounds:data.hrBounds); case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Exercises": ExerciseLibrary(items:Binding(get:{data.exercises ?? ExerciseItem.defaults},set:{data.exercises=$0;save()})); case "Coach": CoachView(data:data,points:points,onAdd:{ new in data.rides.append(contentsOf:new);save() }); case "Insights": AdvancedInsights(data:data); case "Passport": PassportView(data:data); case "Settings": settings; default: calendar } }.navigationTitle(tab).toolbar { Button { importing = true } label: { Label("Import ride",systemImage:"square.and.arrow.down") }; Button { editing = Ride(date:week) } label: { Label("New workout",systemImage:"plus") } } }
+ var body: some View { NavigationSplitView { List(["Calendar","Fitness","Annual","Distribution","Wellness","Library","Power","Races","Exercises","Coach","Insights","Passport","Settings"],id:\.self,selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})){ item in Label(item,systemImage: icon(item)).tag(item) }.navigationTitle("CyclePlan") } detail: { VStack { switch tab { case "Fitness": fitness; case "Annual": annual; case "Distribution": DistributionView(rides:data.rides,lt1:lt1,lt2:lt2,hrBounds:data.hrBounds); case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Exercises": ExerciseLibrary(items:Binding(get:{data.exercises ?? ExerciseItem.defaults},set:{data.exercises=$0;save()})); case "Coach": CoachView(data:data,points:points,onAdd:{ new, removed in data.rides.removeAll{removed.contains($0.id) && !$0.completed && !$0.isRest}; data.rides.append(contentsOf:new);save() }); case "Insights": AdvancedInsights(data:data); case "Passport": PassportView(data:data); case "Settings": settings; default: calendar } }.navigationTitle(tab).toolbar { Button { importing = true } label: { Label("Import ride",systemImage:"square.and.arrow.down") }; Button { editing = Ride(date:week) } label: { Label("New workout",systemImage:"plus") } } }
  .preferredColorScheme(data.appearance == "Dark" ? .dark : data.appearance == "Light" ? .light : nil)
  .onAppear { if let bytes = try? Data(contentsOf:file), let saved = try? JSONDecoder().decode(DataStore.self,from:bytes) { data = saved }; if data.physiologyVersion == nil { if data.hrRecovery == nil || data.hrRecovery == 114 {data.hrRecovery=121}; if data.hrTempo == nil || data.hrTempo == 149 {data.hrTempo=154}; data.physiologyVersion=8; save() }; if data.lt2 == nil { let old = max(1,data.ftp); for i in data.rides.indices { for j in data.rides[i].steps.indices { data.rides[i].steps[j].percent *= old/280 } }; for i in data.library.indices { for j in data.library[i].steps.indices { data.library[i].steps[j].percent *= old/280 } }; data.lt1=220; data.lt2=280; save() } }
  .onChange(of: data.rides.count) { _ in save() }
@@ -368,8 +368,15 @@ struct ExerciseLibrary: View { @Binding var items:[ExerciseItem];@State private 
  var body:some View {List{Section("Add exercise"){TextField("Exercise name",text:$name);Picker("Category",selection:$group){ForEach(["Lower body","Upper body","Core"],id:\.self){Text($0)}};Button("Add"){items.append(ExerciseItem(name:name.trimmingCharacters(in:.whitespaces),group:group));name=""}.disabled(name.trimmingCharacters(in:.whitespaces).isEmpty)};ForEach(["Lower body","Upper body","Core"],id:\.self){g in Section(g){ForEach(items.filter{$0.group==g && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))}){e in Text(e.name).swipeActions{Button("Delete",role:.destructive){items.removeAll{$0.id==e.id}}}}}};Section("Guidance"){Text("Start with manageable loads and good technique. Avoid unfamiliar heavy lifting near races; stop if pain occurs.")}}.searchable(text:$query)}
 }
 struct CoachView: View {
- let data:DataStore;let points:[Point];let onAdd:([Ride])->Void
+ let data:DataStore;let points:[Point];let onAdd:([Ride],Set<UUID>)->Void
  @State private var draft:[Ride]=[];@State private var explanation="";@State private var confirmed=false
+ @State private var mode="Fill empty days"; @State private var removed=Set<UUID>(); @State private var review:[String]=[]; @State private var approving=false; @State private var snapshot:Data?
+ func resetDraft(){draft=[];removed=[];review=[];snapshot=nil;explanation=""}
+ func protected(_ date:Date)->Bool {data.races.contains{cal.isDate($0.date,inSameDayAs:date)} || data.rides.contains{cal.isDate($0.date,inSameDayAs:date) && ($0.completed || $0.isRest || $0.importedKey != nil)}}
+ func entries(_ date:Date)->[Ride] {data.rides.filter{cal.isDate($0.date,inSameDayAs:date)}}
+ func dateLabel(_ date:Date)->String {date.formatted(date:.abbreviated,time:.omitted)}
+ func fingerprint()->Data? {let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys];return try? encoder.encode(data)}
+ func applyDraft(){guard confirmed,ready,let snapshot=snapshot,snapshot==fingerprint(),!draft.isEmpty else{resetDraft();explanation="Calendar or wellness changed. Generate a new draft.";return};onAdd(draft,removed);resetDraft();explanation="Approved changes added to calendar."}
  let cal=Calendar(identifier:.iso8601)
  var today:Date {cal.startOfDay(for:Date())}
  func ago(_ n:Int)->Date {cal.date(byAdding:.day,value:-n,to:today)!}
@@ -381,7 +388,7 @@ struct CoachView: View {
  var ready:Bool {history.count>=12 && (history.map(\.date).min() ?? today)<=ago(28) && count(baseline)>=14 && count(recent)>=4}
  func avg(_ e:[Wellness])->Double {e.compactMap(\.hrv).reduce(0,+)/Double(max(1,e.count))}
  func generate(){
- draft=[]; guard ready,confirmed else{return}; if (data.wellness ?? []).max(by:{$0.date<$1.date})?.ill == true {explanation="Illness logged: defer training prescription until recovered.";return}
+ resetDraft(); guard ready,confirmed else{return}; if (data.wellness ?? []).max(by:{$0.date<$1.date})?.ill == true {explanation="Illness logged: defer training prescription until recovered.";return}
  let current=points.last{$0.id<today}; let ctl=current?.ctl ?? 0; let atl=current?.atl ?? 0
  let low=avg(recent)<avg(baseline)*0.9; let latest=recent.max{$0.date<$1.date}
  let tired=(latest?.ill ?? false) || (latest?.soreness ?? 0)>=7 || (latest?.lifeStress ?? 0)>=8 || (latest?.sleepMinutes ?? 480)<360 || low || (ctl>0 && atl>ctl*1.2) || (latest?.feeling ?? 10)<=4 || (latest?.sleep ?? 100)<60
@@ -390,7 +397,8 @@ struct CoachView: View {
  let raceNear=data.races.contains{$0.date>=today && $0.date<end}
  let reduce=tired || raceNear
  let budget=max(0,min(hours*(reduce ? 0.65:1.0),data.weeklyBudget ?? 10))*60
- let existing=data.rides.filter{$0.date>=today && $0.date<end}.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}
+ let start=cal.date(byAdding:.day,value:1,to:today)!
+ let existing=data.rides.filter{$0.date>=start && $0.date<end && (mode=="Fill empty days" || protected($0.date) || (mode=="Adapt existing plan" && !$0.isBike))}.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}
  var remaining=max(0,budget-existing)
  let threshold=max(1,data.lt2 ?? 280); let aerobic=data.lt1 ?? 220
  func step(_ minutes:Double,_ watts:Double)->Step {Step(minutes:minutes,percent:watts/threshold*100)}
@@ -400,7 +408,21 @@ struct CoachView: View {
  explanation=String(format:"LT1 priority · recent %.1f h/week · CTL %.0f · ATL %.0f. %@",hours,ctl,atl,reduce ? "Reduced load: recovery or race proximity":"Threshold development; no routine VO2 intervals")
  for offset in 1...7 {
  let date=cal.date(byAdding:.day,value:offset,to:today)!
- guard !data.rides.contains(where:{cal.isDate($0.date,inSameDayAs:date)}),!data.races.contains(where:{cal.isDate($0.date,inSameDayAs:date)}) else{continue}
+ let old=entries(date)
+ if protected(date) {review.append("\(dateLabel(date)) · Protected: race, rest or completed activity");continue}
+ if mode=="Fill empty days" && !old.isEmpty {review.append("\(dateLabel(date)) · Existing plan retained");continue}
+ if mode=="Adapt existing plan" && !old.isEmpty {
+ for r in old {
+ guard r.isBike else {review.append("\(dateLabel(date)) · Retain \(r.name)");continue}
+ let cap=min(remaining,r.minutes*(reduce ? 0.65:1.0))
+ if cap>=r.minutes && !reduce {remaining-=r.minutes;review.append("\(dateLabel(date)) · Retain \(r.name)");continue}
+ var revised=r
+ if cap<30 {revised=Ride(name:"Coach recovery rest",date:r.date,steps:[],activity:"Rest",trainingType:"Rest")}
+ else {let scale=cap/max(1,r.minutes);revised.steps=r.steps.map{original in var st=original;st.minutes*=scale;if reduce {st.percent=min(st.percent,aerobic*0.85/threshold*100)};return st};if reduce {revised.name="Coach easy · "+r.name;revised.trainingType="Endurance"};revised.manualStress=nil;revised.actualTSS=nil;remaining-=revised.minutes}
+ removed.insert(r.id);draft.append(revised);review.append("\(dateLabel(date)) · \(r.name) (\(Int(r.minutes)) min) → \(revised.name) (\(Int(revised.minutes)) min)")
+ };continue
+ }
+ if mode=="Replace planned workouts" {for r in old {removed.insert(r.id);review.append("\(dateLabel(date)) · Replace \(r.name) (\(Int(r.minutes)) min)")}}
  if offset==2 || offset==5 || remaining<30 || (reduce && offset%2==0) {draft.append(Ride(name:"Rest day",date:date,steps:[],activity:"Rest",trainingType:"Rest"));continue}
  let cap=min(remaining,offset==6 ? min(180,longest+15):75)
  var steps=[step(cap,aerobic*(reduce ? 0.78:0.88))]; var name="Coach endurance"; var focus="Endurance"
@@ -417,9 +439,29 @@ struct CoachView: View {
  }
  let ride=Ride(name:name,date:date,steps:steps,activity:(data.indoorCoach ?? false) ? "Indoor cycling" : "Cycling",trainingType:focus,indoorOffset:data.indoorReduction ?? 20);remaining-=ride.minutes;draft.append(ride)
  }
+ snapshot=fingerprint()
+ explanation += String(format:" · Budget %.1f h; retained %.1f h.",budget/60,existing/60)
+ if draft.isEmpty {explanation += " No changes proposed: all days are occupied/protected or existing sessions can be retained. Try another mode if appropriate."}
  }
 
- var body:some View {ScrollView{VStack(alignment:.leading,spacing:14){Text("Adaptive coaching preview").font(.title2.bold());Text("Conservative rules, not a validated coach. Import complete history and log rest days consistently.");Text("Completed sessions: \(history.count)/12 · baseline HRV days: \(count(baseline))/14 · recent HRV days: \(count(recent))/4");Text(ready ? "Minimum data gate met":"Collecting data: requires at least 28 days of workout history and sufficient HRV readings.");Toggle("I have no illness symptoms and my recent training history is complete",isOn:$confirmed);Button("Generate seven-day draft"){generate()}.disabled(!ready || !confirmed);Text(explanation);ForEach(draft){r in Text("\(r.date.formatted(date:.abbreviated,time:.omitted)) · \(r.name) · \(Int(r.minutes)) min")};Button("Add draft to calendar"){let fresh=draft.filter{r in !data.rides.contains{cal.isDate($0.date,inSameDayAs:r.date)}};onAdd(fresh);draft=[]}.disabled(draft.isEmpty || !confirmed);Text("No automatic changes. Existing sessions are skipped. Review availability, symptoms, race goals and intensity before accepting. Missing data is not evidence of recovery.").font(.caption);Link("Cycling periodisation review",destination:URL(string:"https://pubmed.ncbi.nlm.nih.gov/36640771/")!);Link("Cycling intensity distribution review",destination:URL(string:"https://pubmed.ncbi.nlm.nih.gov/39788807/")!)}.padding()}}
+ var body:some View {ScrollView{VStack(alignment:.leading,spacing:14){
+ Text("Adaptive coaching preview").font(.title2.bold())
+ Text("Conservative rules, not a validated coach. Import complete history and log rest days consistently.")
+ Text("Completed sessions: \(history.count)/12 · baseline HRV days: \(count(baseline))/14 · recent HRV days: \(count(recent))/4")
+ Text(ready ? "Minimum data gate met":"Collecting data: requires at least 28 days of workout history and sufficient HRV readings.")
+ Toggle("I have no illness symptoms and my recent training history is complete",isOn:$confirmed).onChange(of:confirmed){_ in resetDraft()}
+ Picker("Coaching mode",selection:$mode){ForEach(["Fill empty days","Adapt existing plan","Replace planned workouts"],id:\.self){Text($0)}}.pickerStyle(.segmented).onChange(of:mode){_ in resetDraft()}
+ Text(mode=="Fill empty days" ? "Preserve all existing entries." : mode=="Adapt existing plan" ? "Retain suitable workouts; shorten or ease cycling sessions when needed. Non-cycling sessions are retained." : "Replace uncompleted workouts on unprotected dates with a fresh plan.").font(.caption)
+ Button("Generate seven-day draft"){generate()}.disabled(!ready || !confirmed)
+ Text(explanation)
+ if !review.isEmpty {Text("Calendar review").font(.headline);ForEach(Array(review.enumerated()),id:\.offset){item in Text(item.element).font(.subheadline)}}
+ if !draft.isEmpty {Text("Proposed entries").font(.headline);ForEach(draft){r in Text("\(dateLabel(r.date)) · \(r.name) · \(Int(r.minutes)) min")};Text("\(removed.count) existing entries to change · \(draft.count) proposed entries").font(.caption)}
+ Button(removed.isEmpty ? "Add draft to calendar":"Approve calendar changes"){approving=true}.disabled(draft.isEmpty || !confirmed)
+ Text("Completed activities, imported activities, rest days and race dates are protected. Review all changes before approval. Missing data is not evidence of recovery.").font(.caption)
+ Link("Cycling periodisation review",destination:URL(string:"https://pubmed.ncbi.nlm.nih.gov/36640771/")!)
+ Link("Cycling intensity distribution review",destination:URL(string:"https://pubmed.ncbi.nlm.nih.gov/39788807/")!)
+ }.padding()}.confirmationDialog("Apply coaching draft?",isPresented:$approving,titleVisibility:.visible){Button("Apply approved changes"){applyDraft()};Button("Cancel",role:.cancel){}} message:{Text("\(removed.count) existing planned entries will be changed and \(draft.count) proposed entries saved. Protected dates remain unchanged.")}}
+
 }
 
 struct LabProfile {
