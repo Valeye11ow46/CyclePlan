@@ -3,6 +3,8 @@ import UniformTypeIdentifiers
 import Charts
 import Foundation
 import CryptoKit
+import PhotosUI
+import UIKit
 
 func durationText(_ minutes:Double)->String { guard minutes.isFinite else{return "—"}; let m=Int(max(0,minutes).rounded()); return "\(m/60)h\(String(format:"%02d",m%60))m" }
 struct Step: Codable, Identifiable { var id = UUID(); var minutes: Double = 10; var percent: Double = 65 }
@@ -27,7 +29,7 @@ struct MainView: View {
  var start: Date { cal.dateInterval(of:.weekOfYear,for:week)!.start }
  var days: [Date] { (0..<7).compactMap{cal.date(byAdding:.day,value:$0,to:start)} }
  var weekly: [Ride] { data.rides.filter { cal.isDate($0.date,equalTo:week,toGranularity:.weekOfYear) } }
- var body: some View { NavigationSplitView { List(["Calendar","Fitness","Annual","Distribution","Wellness","Library","Power","Races","Exercises","Coach","Education","Insights","Passport","Settings"],id:\.self,selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})){ item in Label(item,systemImage: icon(item)).tag(item) }.navigationTitle("CyclePlan") } detail: { VStack { switch tab { case "Fitness": fitness; case "Annual": annual; case "Distribution": DistributionView(rides:data.rides,lt1:lt1,lt2:lt2,hrBounds:data.hrBounds); case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Exercises": ExerciseLibrary(items:Binding(get:{data.exercises ?? ExerciseItem.defaults},set:{data.exercises=$0;save()})); case "Coach": CoachView(data:data,points:points,onAdd:{ new, removed in data.rides.removeAll{removed.contains($0.id) && !$0.completed && !$0.isRest}; data.rides.append(contentsOf:new);save() }); case "Education": EducationView(); case "Insights": AdvancedInsights(data:data); case "Passport": PassportView(data:data); case "Settings": settings; default: calendar } }.navigationTitle(tab).toolbar { Button { importing = true } label: { Label("Import ride",systemImage:"square.and.arrow.down") }; Button { editing = Ride(date:week) } label: { Label("New workout",systemImage:"plus") } } }
+ var body: some View { NavigationSplitView { List(["Calendar","Fitness","Annual","Distribution","Wellness","Library","Power","Races","Exercises","Coach","Education","Gallery","Insights","Passport","Settings"],id:\.self,selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})){ item in Label(item,systemImage: icon(item)).tag(item) }.navigationTitle("CyclePlan") } detail: { VStack { switch tab { case "Fitness": fitness; case "Annual": annual; case "Distribution": DistributionView(rides:data.rides,lt1:lt1,lt2:lt2,hrBounds:data.hrBounds); case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Exercises": ExerciseLibrary(items:Binding(get:{data.exercises ?? ExerciseItem.defaults},set:{data.exercises=$0;save()})); case "Coach": CoachView(data:data,points:points,onAdd:{ new, removed in data.rides.removeAll{removed.contains($0.id) && !$0.completed && !$0.isRest}; data.rides.append(contentsOf:new);save() }); case "Education": EducationView(); case "Gallery": GalleryView(); case "Insights": AdvancedInsights(data:data); case "Passport": PassportView(data:data); case "Settings": settings; default: calendar } }.navigationTitle(tab).toolbar { Button { importing = true } label: { Label("Import ride",systemImage:"square.and.arrow.down") }; Button { editing = Ride(date:week) } label: { Label("New workout",systemImage:"plus") } } }
  .preferredColorScheme(data.appearance == "Dark" ? .dark : data.appearance == "Light" ? .light : nil)
  .onAppear { if let bytes = try? Data(contentsOf:file), let saved = try? JSONDecoder().decode(DataStore.self,from:bytes) { data = saved }; if data.physiologyVersion == nil { if data.hrRecovery == nil || data.hrRecovery == 114 {data.hrRecovery=121}; if data.hrTempo == nil || data.hrTempo == 149 {data.hrTempo=154}; data.physiologyVersion=8; save() }; if data.lt2 == nil { let old = max(1,data.ftp); for i in data.rides.indices { for j in data.rides[i].steps.indices { data.rides[i].steps[j].percent *= old/280 } }; for i in data.library.indices { for j in data.library[i].steps.indices { data.library[i].steps[j].percent *= old/280 } }; data.lt1=220; data.lt2=280; save() } }
  .onChange(of: data.rides.count) { _ in save() }
@@ -44,8 +46,8 @@ struct MainView: View {
  func matchImport(_ ride:Ride,key:String){ var r=ride; r.importedKey=key; if data.rides.contains(where:{$0.importedKey==key}) {message="Already imported";showMessage=true;return}; candidates=data.rides.filter{ !$0.completed && $0.isBike && cal.isDate($0.date,inSameDayAs:r.date) }; let close=candidates.filter{abs($0.minutes-r.minutes)<=max(10,$0.minutes*0.25)}; if candidates.count==1 && close.count==1 {attach(r,to:close[0].id)} else if candidates.isEmpty {data.rides.append(r)} else {pending=r;choosing=true} }
  func attach(_ r:Ride,to id:UUID){guard let i=data.rides.firstIndex(where:{$0.id==id}) else{return}; data.rides[i].completed=true;if r.kind == "Indoor cycling" {data.rides[i].activity=r.kind;data.rides[i].indoorOffset=r.indoorOffset};data.rides[i].stressReference=r.stressReference;data.rides[i].actualMinutes=r.minutes;data.rides[i].actualTSS=r.actualTSS;data.rides[i].stressMethod=r.stressMethod;data.rides[i].watts=r.watts;data.rides[i].samples=r.samples;data.rides[i].sampleSeconds=r.sampleSeconds;data.rides[i].importedKey=r.importedKey;data.rides[i].notes += "\n"+r.notes }
  func save(){ do { if FileManager.default.fileExists(atPath:file.path) {let backup=file.deletingLastPathComponent().appendingPathComponent("cycleplan-previous.json");try Data(contentsOf:file).write(to:backup,options:.atomic)}; try JSONEncoder().encode(data).write(to:file,options:.atomic) } catch { message=error.localizedDescription;showMessage=true } }
- func icon(_ s:String)->String { ["Wellness":"heart.text.square","Calendar":"calendar","Fitness":"chart.xyaxis.line","Library":"books.vertical","Power":"bolt","Races":"flag.checkered","Settings":"gear"][s] ?? "circle" }
- var calendar: some View { VStack(alignment:.leading) { HStack { Button {week=cal.date(byAdding:.day,value:-7,to:week)!} label:{Image(systemName:"chevron.left")}; Text(start.formatted(date:.abbreviated,time:.omitted)).font(.title2.bold()); Button {week=cal.date(byAdding:.day,value:7,to:week)!} label:{Image(systemName:"chevron.right")}; Spacer(); Button("Today"){week=Date()} }; WeeklySummary(rides:weekly); CalendarTrends(points:points); ScrollView([.horizontal,.vertical]) { HStack(alignment:.top,spacing:8){ ForEach(days,id:\.self){ day in VStack(alignment:.leading,spacing:8){ Text(day.formatted(.dateTime.weekday(.abbreviated).day())).font(.headline); wellnessCard(day); ForEach(data.rides.filter{cal.isDate($0.date,inSameDayAs:day)}){ r in Button {if r.completed && !r.isRest { analysing=r } else { editing=r }} label:{ RideCard(ride:r,lt1:lt1,lt2:lt2) }.buttonStyle(.plain) }; ForEach(data.races.filter{cal.isDate($0.date,inSameDayAs:day)}){r in Label(r.name,systemImage:"flag.checkered").foregroundStyle(.orange)}; Button {editing=Ride(date:day)} label:{Label("Add",systemImage:"plus")}; Spacer(minLength:180) }.padding(8).frame(width:145).background(.quaternary, in:RoundedRectangle(cornerRadius:8)) } } } }.padding() }
+ func icon(_ s:String)->String { ["Gallery":"photo.on.rectangle","Wellness":"heart.text.square","Calendar":"calendar","Fitness":"chart.xyaxis.line","Library":"books.vertical","Power":"bolt","Races":"flag.checkered","Settings":"gear"][s] ?? "circle" }
+ var calendar: some View { VStack(alignment:.leading) { HStack { Button {week=cal.date(byAdding:.day,value:-7,to:week)!} label:{Image(systemName:"chevron.left")}; Text(start.formatted(date:.abbreviated,time:.omitted)).font(.title2.bold()); Button {week=cal.date(byAdding:.day,value:7,to:week)!} label:{Image(systemName:"chevron.right")}; Spacer(); Button("Today"){week=Date()} }; WeeklySummary(rides:weekly); CalendarTrends(points:points); FitnessRampView(points:points, hasHistory:data.rides.contains{$0.completed && !$0.isRest && $0.date < (cal.date(byAdding:.day,value:-7,to:cal.startOfDay(for:Date())) ?? Date())}); ScrollView([.horizontal,.vertical]) { HStack(alignment:.top,spacing:8){ ForEach(days,id:\.self){ day in VStack(alignment:.leading,spacing:8){ Text(day.formatted(.dateTime.weekday(.abbreviated).day())).font(.headline); wellnessCard(day); ForEach(data.rides.filter{cal.isDate($0.date,inSameDayAs:day)}){ r in Button {if r.completed && !r.isRest { analysing=r } else { editing=r }} label:{ RideCard(ride:r,lt1:lt1,lt2:lt2) }.buttonStyle(.plain) }; ForEach(data.races.filter{cal.isDate($0.date,inSameDayAs:day)}){r in Label(r.name,systemImage:"flag.checkered").foregroundStyle(.orange)}; Button {editing=Ride(date:day)} label:{Label("Add",systemImage:"plus")}; Spacer(minLength:180) }.padding(8).frame(width:145).background(.quaternary, in:RoundedRectangle(cornerRadius:8)) } } } }.padding() }
  func wellnessFor(_ day: Date) -> Wellness? { (data.wellness ?? []).first { cal.isDate($0.date,inSameDayAs:day) } }
  func editWellness(_ day: Date) { wellnessEditing = wellnessFor(day) ?? Wellness(date:day) }
  func wellnessCard(_ day: Date) -> some View {
@@ -554,4 +556,78 @@ struct EducationView: View {
  ("Cycling physiology · video search","Search for lactate threshold and VO2 max explanations","https://www.youtube.com/results?search_query=cycling+lactate+threshold+VO2max+physiology"),
  ("Cycling nutrition · video search","Search for sports dietitian cycling fuelling","https://www.youtube.com/results?search_query=sports+dietitian+cycling+fuelling")]
  var body:some View {List {Section("Recommended resources"){ForEach(resources.indices,id:\.self){i in let r=resources[i]; VStack(alignment:.leading){if let url=URL(string:r.2){Link(r.0,destination:url)};Text(r.1).font(.caption).foregroundStyle(.secondary)}}};Section("Professional training principles · illustrative"){Text("Volume: often 20–30 hours in road development weeks, with substantial variation by rider, season and racing. Most time is easy aerobic work.");Text("Blocks: typically several weeks, e.g. 2–3 loading weeks then an easier week. Base, threshold, race specificity and taper are adjusted around races.");Text("Your application: 15–20 h target only when tolerated; one LT1 session, one race or intense session, one strength session, remaining time easy. Do not copy professional volume.");Text("These are educational examples, not automatic prescriptions or a universal professional schedule.").font(.caption)}}}
+}
+
+
+struct FitnessRampView: View {
+ let points:[Point]
+ let hasHistory:Bool
+ @State private var expanded=false
+ var rate:Double? {
+  let past=points.filter{$0.id < Calendar.current.startOfDay(for:Date())}.sorted{$0.id<$1.id}
+  guard hasHistory, past.count>=8 else{return nil}
+  return past[past.count-1].ctl-past[past.count-8].ctl
+ }
+ var body:some View {
+  VStack(alignment:.leading,spacing:8){
+   Button {expanded.toggle()} label:{HStack{Text("Fitness Ramp Rate").font(.subheadline.bold());Spacer();Text(rate.map{String(format:"%+.1f CTL/week",$0)} ?? "Insufficient history").font(.caption.monospacedDigit());Image(systemName:expanded ? "chevron.down":"chevron.right")}}.buttonStyle(.plain)
+   GeometryReader { geo in
+    ZStack(alignment:.topLeading){
+     HStack(spacing:2){ForEach(0..<4){i in RoundedRectangle(cornerRadius:3).fill(Color.blue.opacity(0.20+Double(i)*0.17))}}.frame(height:7).offset(y:14)
+     if let value=rate {Image(systemName:"triangle.fill").font(.system(size:12)).rotationEffect(.degrees(180)).foregroundStyle(.primary).offset(x:max(0,min(geo.size.width-12,(geo.size.width-12)*(value+5)/15)))}
+    }
+   }.frame(height:22).accessibilityHidden(true)
+   HStack{Text("Recovering");Spacer();Text("Going hard")}.font(.caption).foregroundStyle(.secondary)
+   if expanded {Text("Change in 42-day fitness (CTL) over seven days, using completed training through yesterday. Scale: −5 to +10 CTL/week; marker is clipped at the ends. Negative values indicate falling modelled fitness. Positive values indicate increasing training load, not guaranteed adaptation. This is an illustrative scale, not a safe training target. Missing sessions and estimated stress affect accuracy.").font(.caption).foregroundStyle(.secondary)}
+  }.padding(10).background(.quaternary,in:RoundedRectangle(cornerRadius:10))
+ }
+}
+
+struct GalleryEntry: Codable, Identifiable {
+ var id=UUID(); var date=Date(); var title=""; var category="Ruts"; var notes=""
+}
+struct GalleryView: View {
+ @State private var entries:[GalleryEntry]=[]
+ @State private var selection:PhotosPickerItem?
+ @State private var camera=false
+ @State private var editing:GalleryEntry?
+ @State private var error:String?
+ @State private var loaded=false
+ @State private var deleting:GalleryEntry?
+ private var folder:URL {FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("TechniqueGallery",isDirectory:true)}
+ private var index:URL {folder.appendingPathComponent("index.json")}
+ private func photo(_ id:UUID)->URL {folder.appendingPathComponent(id.uuidString+".jpg")}
+ private func persist(_ next:[GalleryEntry]) throws {try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true);try JSONEncoder().encode(next).write(to:index,options:.atomic);entries=next}
+ private func load(){guard !loaded else{return};do{if FileManager.default.fileExists(atPath:index.path){entries=try JSONDecoder().decode([GalleryEntry].self,from:Data(contentsOf:index))};loaded=true}catch{self.error=error.localizedDescription}}
+ private func add(_ image:UIImage){guard loaded else{return};let entry=GalleryEntry();do{try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true);let size=image.size;guard size.width>0,size.height>0 else{return};let factor=min(1,2400/max(size.width,size.height));let format=UIGraphicsImageRendererFormat();format.scale=1;let rendered=UIGraphicsImageRenderer(size:CGSize(width:size.width*factor,height:size.height*factor),format:format).image{_ in image.draw(in:CGRect(origin:.zero,size:CGSize(width:size.width*factor,height:size.height*factor)))};guard let bytes=rendered.jpegData(compressionQuality:0.85) else{throw CocoaError(.fileWriteUnknown)};try bytes.write(to:photo(entry.id),options:.atomic);do{try persist([entry]+entries)}catch{try? FileManager.default.removeItem(at:photo(entry.id));throw error};editing=entry}catch{self.error=error.localizedDescription}}
+ var body:some View {
+  VStack(alignment:.leading){
+   HStack{PhotosPicker(selection:$selection,matching:.images){Label("Import photo",systemImage:"photo.badge.plus")}.disabled(!loaded);Spacer();Button{camera=true}label:{Label("Take photo",systemImage:"camera")}.disabled(!loaded || !UIImagePickerController.isSourceTypeAvailable(.camera) || Bundle.main.object(forInfoDictionaryKey:"NSCameraUsageDescription")==nil)}.padding(.horizontal)
+   if Bundle.main.object(forInfoDictionaryKey:"NSCameraUsageDescription")==nil {Text("Camera requires the updated project settings. Import photos from the Photos app meanwhile.").font(.caption).padding(.horizontal)}
+   if entries.isEmpty {ContentUnavailableView("Technique notebook",systemImage:"photo.on.rectangle",description:Text("Save cyclocross ruts, lines and course observations."))}
+   else {ScrollView{LazyVGrid(columns:[GridItem(.adaptive(minimum:160))],spacing:12){ForEach(entries){entry in Button{editing=entry}label:{VStack(alignment:.leading){if let img=UIImage(contentsOfFile:photo(entry.id).path){Image(uiImage:img).resizable().scaledToFill().frame(height:130).frame(maxWidth:.infinity).clipped()}else{Image(systemName:"photo").frame(height:130)};Text(entry.title.isEmpty ? entry.category:entry.title).font(.headline);Text(entry.date.formatted(date:.abbreviated,time:.omitted)).font(.caption);Text(entry.notes).font(.caption).lineLimit(2)}.frame(maxWidth:.infinity,alignment:.leading).padding(8).background(.quaternary,in:RoundedRectangle(cornerRadius:8))}.buttonStyle(.plain)}}.padding()}}
+  }.onAppear{load()}.onChange(of:selection){item in guard let item else{return};Task{@MainActor in do{guard let bytes=try await item.loadTransferable(type:Data.self),let img=UIImage(data:bytes) else{throw CocoaError(.fileReadCorruptFile)};add(img)}catch{self.error=error.localizedDescription};selection=nil}}
+  .fullScreenCover(isPresented:$camera){GalleryCamera{image in camera=false;if let image {DispatchQueue.main.asyncAfter(deadline:.now()+0.5){add(image)}}}.ignoresSafeArea()}
+  .sheet(item:$editing){entry in GalleryEditor(entry:entry,url:photo(entry.id),onSave:{updated in do{try persist(entries.map{$0.id==updated.id ? updated:$0});editing=nil}catch{self.error=error.localizedDescription}},onDelete:{editing=nil;deleting=entry})}
+  .confirmationDialog("Delete photo and notes?",isPresented:Binding(get:{deleting != nil},set:{if !$0{deleting=nil}}),titleVisibility:.visible){Button("Delete",role:.destructive){if let entry=deleting{do{try persist(entries.filter{$0.id != entry.id});try FileManager.default.removeItem(at:photo(entry.id))}catch{self.error=error.localizedDescription}};deleting=nil};Button("Cancel",role:.cancel){deleting=nil}}
+  .alert("Gallery",isPresented:Binding(get:{error != nil},set:{if !$0{error=nil}})){Button("OK"){error=nil}}message:{Text(error ?? "")}
+ }
+}
+struct GalleryEditor:View {
+ @State var entry:GalleryEntry
+ let url:URL;let onSave:(GalleryEntry)->Void;let onDelete:()->Void
+ @Environment(\.dismiss) private var dismiss
+ var body:some View {NavigationStack{Form{if let img=UIImage(contentsOfFile:url.path){Image(uiImage:img).resizable().scaledToFit().frame(maxWidth:.infinity)};TextField("Title",text:$entry.title);Picker("Category",selection:$entry.category){ForEach(["Ruts","Racing lines","Cornering","Mud","Obstacles","Bike setup","Other"],id:\.self){Text($0)}};DatePicker("Date",selection:$entry.date,displayedComponents:.date);Section("Observations and reminders"){TextEditor(text:$entry.notes).frame(minHeight:150)};Button("Delete photo",role:.destructive,action:onDelete)}.navigationTitle("Photo notes").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){onSave(entry)}}}}}
+}
+struct GalleryCamera:UIViewControllerRepresentable {
+ let completion:(UIImage?)->Void
+ func makeUIViewController(context:Context)->UIImagePickerController {let picker=UIImagePickerController();picker.sourceType = .camera;picker.delegate=context.coordinator;return picker}
+ func updateUIViewController(_ uiViewController:UIImagePickerController,context:Context){}
+ func makeCoordinator()->Coordinator{Coordinator(completion)}
+ class Coordinator:NSObject,UIImagePickerControllerDelegate,UINavigationControllerDelegate {
+  let completion:(UIImage?)->Void
+  init(_ completion:@escaping(UIImage?)->Void){self.completion=completion}
+  func imagePickerControllerDidCancel(_ picker:UIImagePickerController){completion(nil)}
+  func imagePickerController(_ picker:UIImagePickerController,didFinishPickingMediaWithInfo info:[UIImagePickerController.InfoKey:Any]){completion(info[.originalImage] as? UIImage)}
+ }
 }
