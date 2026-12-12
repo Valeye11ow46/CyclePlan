@@ -638,11 +638,19 @@ struct PersonalAIView: View {
  @State var week: Date
  @AppStorage("aiRelayURL") private var endpoint = ""
  @State private var token = ""
- @State private var question = "Review this week's training and recommend specific changes."
- @State private var answer = ""
+ @State private var question = ""
  @State private var busy = false
  @State private var consent = false
  @State private var preview = false
+ @State private var error = ""
+ @State private var mode = "Personal AI Coach"
+ @State private var selected = UUID()
+ @State private var chats: [CycleAIChat] = []
+ @AppStorage("cycleAIChats15") private var saved = Data()
+ private let modes = ["Personal AI Coach", "Sports Science", "Ask Anything"]
+ private var messages: [CycleAIMessage] { chats.first(where: {$0.id == selected})?.messages ?? [] }
+ private func persist() { if let bytes = try? JSONEncoder().encode(chats) { saved = bytes } }
+ private func newChat() { selected = UUID(); question = ""; error = ""; consent = false }
  private let cal = Calendar(identifier: .iso8601)
  private var start: Date { cal.dateInterval(of: .weekOfYear, for: week)!.start }
  private var end: Date { cal.date(byAdding: .day, value: 7, to: start)! }
@@ -676,35 +684,65 @@ struct PersonalAIView: View {
  """
  var body: some View {
   Form {
-   Section("Review calendar") {
-    DatePicker("Week containing", selection:$week, displayedComponents:.date)
-    TextField("Ask your coach", text:$question, axis:.vertical)
-    Button("Preview data to be shared") { preview = true }
-    Toggle("I agree to send this training and wellness snapshot to my configured AI service",isOn:$consent)
-    Button(busy ? "Reviewing…" : "Ask AI coach") { Task { await review() } }.disabled(busy || !consent || endpoint.isEmpty || token.isEmpty || question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+   Section("AI mode") {
+    Picker("Assistant", selection:Binding(get:{mode},set:{mode=$0; newChat()})) { ForEach(modes,id:\.self) { Text($0) } }.disabled(busy)
+    Button("New chat") { newChat() }.disabled(busy)
+    Menu("Saved conversations") {
+     ForEach(chats) { chat in Button(chat.title) { mode = chat.mode; selected = chat.id; consent = false; error = "" } }
+    }.disabled(busy || chats.isEmpty)
+    if !messages.isEmpty { Button("Delete this conversation",role:.destructive) { chats.removeAll { $0.id == selected }; persist(); newChat() }.disabled(busy) }
+   }
+   if mode == modes[0] {
+    Section("Training context") {
+     DatePicker("Week containing",selection:$week,displayedComponents:.date).disabled(busy)
+     Button("Preview data to be shared") { preview = true }
+     Toggle("Share training and wellness snapshot with my AI relay",isOn:$consent).disabled(busy)
+    }
+   }
+   Section("Conversation") {
+    ForEach(messages) { message in
+     VStack(alignment:.leading,spacing:8) {
+      Text(message.role == "user" ? "You" : mode).font(.caption).foregroundStyle(.secondary)
+      Text(message.content).textSelection(.enabled)
+      Button("Copy") { UIPasteboard.general.string = message.content }.font(.caption)
+     }
+    }
+    TextField("Ask a question",text:$question,axis:.vertical).disabled(busy)
+    Button(busy ? "Thinking…" : "Send") { Task { await review() } }.disabled(busy || (mode == modes[0] && !consent) || endpoint.isEmpty || token.isEmpty || question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
     if busy { ProgressView() }
+    if !error.isEmpty { Text(error).foregroundStyle(.red) }
    }
    Section("Private AI connection") {
-    TextField("HTTPS relay URL",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
-    SecureField("Relay access token (session only)",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled()
-    Text("Requires your own authenticated HTTPS relay. API key stays on the server. No photos, raw FIT files or free-text wellness notes are sent. Review is advisory and never changes your calendar.").font(.caption)
+    TextField("HTTPS relay URL",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
+    SecureField("Relay access token (session only)",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy)
+    Text("Local Ollama relay. Chats are saved on this device. Only Personal AI Coach sends the training snapshot. No live web access or automatic calendar changes.").font(.caption)
    }
-   if !answer.isEmpty { Section("Coach response") { Text(answer).textSelection(.enabled); Button("Copy review") { UIPasteboard.general.string = answer } } }
-  }.sheet(isPresented:$preview) { NavigationStack { ScrollView { Text(context).font(.caption).textSelection(.enabled).padding() }.navigationTitle("Data preview").toolbar { Button("Done") { preview = false } } } }
+  }.onAppear { if chats.isEmpty, let decoded = try? JSONDecoder().decode([CycleAIChat].self,from:saved) { chats = decoded } }
+   .sheet(isPresented:$preview) { NavigationStack { ScrollView { Text(context).font(.caption).textSelection(.enabled).padding() }.navigationTitle("Data preview").toolbar { Button("Done") { preview = false } } } }
  }
  @MainActor private func review() async {
-  guard let url = URL(string:endpoint), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else { answer = "Enter a valid HTTPS relay URL."; return }
-  busy = true; answer = ""; defer { busy = false }
+  guard let url = URL(string:endpoint), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else { error = "Enter a valid HTTPS relay URL."; return }
+  let prompt = question.trimmingCharacters(in:.whitespacesAndNewlines)
+  guard !busy, !prompt.isEmpty, mode != modes[0] || consent else { return }
+  busy = true; error = ""; defer { busy = false }
+  let instruction = mode == modes[0] ? Self.instructions : (mode == modes[1] ? "You are a sports science educator. Explain evidence and uncertainty. Do not invent citations or diagnose." : "You are a helpful general assistant. Answer the user's question directly. Be accurate and acknowledge uncertainty. You have no live web access.")
+  let previous = Array(messages.suffix(12))
   do {
    var req = URLRequest(url:url); req.httpMethod = "POST"; req.timeoutInterval = 120
    req.setValue("application/json",forHTTPHeaderField:"Content-Type"); req.setValue("Bearer \(token)",forHTTPHeaderField:"Authorization")
-   req.httpBody = try JSONEncoder().encode(AIReviewRequest(instructions:Self.instructions,input:context+"\nUser question: "+question))
+   req.httpBody = try JSONEncoder().encode(AIReviewRequest(instructions:instruction,input:mode == modes[0] ? context+"\nUser question: "+prompt : prompt,history:previous))
    let (bytes,response) = try await URLSession.shared.data(for:req)
-   guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { answer = "AI request failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)). Check relay configuration and billing."; return }
+   guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { error = "AI request failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)). Check local relay and Ollama."; return }
    let result = try JSONDecoder().decode(AIReviewResponse.self,from:bytes)
-   answer = result.content.isEmpty ? "No review returned. Try again." : result.content
-  } catch { answer = "Unable to complete review: \(error.localizedDescription)" }
+   guard !result.content.isEmpty else { error = "Empty response. Try again."; return }
+   let pair = [CycleAIMessage(role:"user",content:prompt),CycleAIMessage(role:"assistant",content:result.content)]
+   if let i = chats.firstIndex(where: {$0.id == selected}) { chats[i].messages.append(contentsOf:pair) }
+   else { chats.insert(CycleAIChat(id:selected,mode:mode,title:String(prompt.prefix(60)),messages:pair),at:0) }
+   question = ""; persist()
+  } catch { self.error = "Unable to complete request: \(error.localizedDescription)" }
  }
 }
-private struct AIReviewRequest: Encodable { let instructions: String; let input: String }
+private struct CycleAIMessage: Codable, Identifiable { var id = UUID(); let role: String; let content: String }
+private struct CycleAIChat: Codable, Identifiable { let id: UUID; let mode: String; let title: String; var messages: [CycleAIMessage] }
+private struct AIReviewRequest: Encodable { let instructions: String; let input: String; let history: [CycleAIMessage] }
 private struct AIReviewResponse: Decodable { let content: String }
