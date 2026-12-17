@@ -1189,45 +1189,51 @@ struct AdvancedInsights:View {
   return data.rides.filter{$0.completed && $0.isBike && $0.date<=Date() && $0.date>=since && ($0.kind=="Indoor cycling")==indoor}.sorted{$0.date<$1.date}
  }
  var body:some View {
-  ScrollView {VStack(alignment:.leading,spacing:14) {
-   Text("Aerobic efficiency & fatigue resistance").font(.headline)
-   Toggle("Indoor cycling only",isOn:$indoor).disabled(busy)
-   Picker("Period",selection:$days){Text("30 days").tag(30);Text("90 days").tag(90);Text("1 year").tag(365)}.pickerStyle(.segmented).disabled(busy)
-   HStack {Text("Fixed comparison power (W)");TextField("Auto",value:$reference,format:.number).keyboardType(.decimalPad).frame(width:90).disabled(busy);Text("Using \(target,specifier:"%.0f") W").font(.caption)}
-   Picker("Fatigued effort after",selection:$energy){ForEach([500.0,1000,1500,2000,2500,3000,3500,4000],id:\.self){v in Text("\(v,specifier:"%.0f") kJ").tag(v)}}.disabled(busy)
-   Button(busy ? "Analysing…" : "Analyse matching rides"){calculate()}.buttonStyle(.borderedProminent).disabled(busy || !reference.isFinite || reference<0)
-   if busy {ProgressView()}
-   if results.isEmpty && !busy {Text("Analyse your imported rides to see available results.").foregroundStyle(.secondary)}
-   if !results.isEmpty {
-    Text("HR at fixed comparison power").font(.headline)
-    Chart {ForEach(results){r in if !r.blocks.isEmpty {PointMark(x:.value("Date",r.ride.date),y:.value("Heart rate",r.blocks.map(\.hr).reduce(0,+)/Double(r.blocks.count)))}}}.frame(height:180)
-    Text("Efficiency (watts per heartbeat)").font(.headline)
-    Chart {ForEach(results){r in if let v=r.meanEfficiency{PointMark(x:.value("Date",r.ride.date),y:.value("W/bpm",v))}}}.frame(height:180)
-    Text("Matched early-versus-late efficiency decline").font(.headline)
-    Chart {ForEach(results){r in if let v=r.change{PointMark(x:.value("Date",r.ride.date),y:.value("Change %",v))}};RuleMark(y:.value("No change",0))}.frame(height:150)
-    Text("Only continuous ten-minute blocks within ±15 W of the fixed comparison power after a 10-minute uninterrupted warm-up qualify. Early/late blocks must be ≥20 minutes apart and mean powers within 5% or 5 W. Heat, hydration, cadence and sensor errors can affect these exploratory metrics.").font(.caption)
-    Text("Best efforts: fresh versus after recorded mechanical work").font(.headline)
-    ForEach(RideIntelligence.durations.indices,id:\.self){i in durabilityRow(index:i,duration:RideIntelligence.durations[i])}
-    Text("Fresh windows begin before 250 kJ; late windows begin after the selected kJ. Only near-one-second contiguous power windows qualify. Paired values are from the same ride, not a controlled maximal test. Unrecorded work is excluded.").font(.caption).foregroundStyle(.secondary)
-    ForEach(results.reversed()){r in
-     VStack(alignment:.leading,spacing:4){Text(r.ride.date.formatted(date:.abbreviated,time:.omitted)+" · "+r.ride.name).font(.subheadline.bold())
-      Text("\(r.blocks.count) qualifying blocks · \(r.work,specifier:"%.0f") recorded kJ · decline "+(r.change.map{String(format:"%.1f%%",$0)} ?? "Unavailable")).font(.caption)
-      ForEach(RideIntelligence.durations.indices,id:\.self){i in
-       if let a=r.fresh[i],let b=r.late[i],a>0 {Text("\(RideIntelligence.durations[i]/60) min: \(a,specifier:"%.0f") → \(b,specifier:"%.0f") W (\(100*b/a,specifier:"%.0f")% retained)").font(.caption2)}
-      }
-     };Divider()
+  ScrollView {
+   VStack(alignment:.leading,spacing:14) {
+    controls
+    if busy { ProgressView() }
+    if results.isEmpty && !busy {
+     Text("Analyse your imported rides to see available results.").foregroundStyle(.secondary)
     }
-   }
-  }.padding()}
+    if !results.isEmpty {
+     IntelligenceResults(results:results)
+    }
+   }.padding()
+  }
   .onChange(of:indoor){_ in results=[]}
   .onChange(of:days){_ in results=[]}
   .onChange(of:energy){_ in results=[]}
   .onChange(of:reference){_ in results=[]}
  }
- func durabilityRow(index:Int,duration:Int)->some View {
-  let paired=results.compactMap{r -> Double? in guard let a=r.fresh[index],let b=r.late[index],a>0 else{return nil};return 100*b/a}
-  let mean=paired.isEmpty ? nil:paired.reduce(0,+)/Double(paired.count)
-  return HStack{Text("\(duration/60) min");Spacer();Text(mean.map{String(format:"%.0f%% retained", $0)} ?? "Unavailable");Text("n=\(paired.count)").font(.caption).foregroundStyle(.secondary)}
+ private var controls:some View {
+  VStack(alignment:.leading,spacing:12) {
+   Text("Aerobic efficiency & fatigue resistance").font(.headline)
+   Toggle("Indoor cycling only",isOn:$indoor).disabled(busy)
+   Picker("Period",selection:$days) {
+    Text("30 days").tag(30)
+    Text("90 days").tag(90)
+    Text("1 year").tag(365)
+   }.pickerStyle(.segmented).disabled(busy)
+   HStack {
+    Text("Fixed comparison power (W)")
+    TextField("Auto",value:$reference,format:.number)
+     .keyboardType(.decimalPad).frame(width:90).disabled(busy)
+    Text(String(format:"Using %.0f W",target)).font(.caption)
+   }
+   energyPicker
+   Button(busy ? "Analysing…" : "Analyse matching rides"){calculate()}
+    .buttonStyle(.borderedProminent)
+    .disabled(busy || !reference.isFinite || reference<0)
+  }
+ }
+ private var energyPicker:some View {
+  let thresholds:[Double] = [500,1000,1500,2000,2500,3000,3500,4000]
+  return Picker("Fatigued effort after",selection:$energy) {
+   ForEach(thresholds,id:\.self) { v in
+    Text(String(format:"%.0f kJ",v)).tag(v)
+   }
+  }.disabled(busy)
  }
  func calculate() {
   let rides=candidates,power=target,kj=energy
@@ -1236,6 +1242,124 @@ struct AdvancedInsights:View {
   DispatchQueue.global(qos:.userInitiated).async {
    let values=rides.map{RideIntelligence.calculate($0,target:power,energy:kj)}
    DispatchQueue.main.async {results=values;busy=false}
+  }
+ }
+}
+
+// Small independent Chart and summary views keep SwiftUI's type checker tractable.
+private struct IntelligenceChartPoint:Identifiable {
+ let id:UUID
+ let date:Date
+ let value:Double
+}
+private struct IntelligenceChart:View {
+ let title:String
+ let yLabel:String
+ let points:[IntelligenceChartPoint]
+ var zeroLine:Bool = false
+ var height:CGFloat = 180
+ var body:some View {
+  VStack(alignment:.leading,spacing:6) {
+   Text(title).font(.headline)
+   if points.isEmpty {
+    Text("No qualifying data").font(.caption).foregroundStyle(.secondary)
+   } else {
+    Chart {
+     ForEach(points) { point in
+      PointMark(x:.value("Date",point.date),y:.value(yLabel,point.value))
+     }
+     if zeroLine {
+      RuleMark(y:.value("No change",0.0))
+     }
+    }.frame(height:height)
+   }
+  }
+ }
+}
+private struct IntelligenceResults:View {
+ let results:[RideIntelligence]
+ private var hrPoints:[IntelligenceChartPoint] {
+  results.compactMap { r in
+   guard !r.blocks.isEmpty else{return nil}
+   let total:Double=r.blocks.reduce(0.0){$0+$1.hr}
+   return IntelligenceChartPoint(id:r.id,date:r.ride.date,value:total/Double(r.blocks.count))
+  }
+ }
+ private var efficiencyPoints:[IntelligenceChartPoint] {
+  results.compactMap { r in
+   guard let value=r.meanEfficiency else{return nil}
+   return IntelligenceChartPoint(id:r.id,date:r.ride.date,value:value)
+  }
+ }
+ private var declinePoints:[IntelligenceChartPoint] {
+  results.compactMap { r in
+   guard let value=r.change else{return nil}
+   return IntelligenceChartPoint(id:r.id,date:r.ride.date,value:value)
+  }
+ }
+ var body:some View {
+  VStack(alignment:.leading,spacing:14) {
+   IntelligenceChart(title:"HR at fixed comparison power",yLabel:"Heart rate",points:hrPoints)
+   IntelligenceChart(title:"Efficiency (watts per heartbeat)",yLabel:"W/bpm",points:efficiencyPoints)
+   IntelligenceChart(title:"Matched early-versus-late efficiency decline",yLabel:"Change %",points:declinePoints,zeroLine:true,height:150)
+   Text("Only continuous ten-minute blocks within ±15 W of the fixed comparison power after a 10-minute uninterrupted warm-up qualify. Early/late blocks must be ≥20 minutes apart and mean powers within 5% or 5 W. Heat, hydration, cadence and sensor errors can affect these exploratory metrics.").font(.caption)
+   durability
+   ForEach(results.reversed()) { r in
+    IntelligenceRideRow(result:r)
+    Divider()
+   }
+  }
+ }
+ private var durability:some View {
+  VStack(alignment:.leading,spacing:8) {
+   Text("Best efforts: fresh versus after recorded mechanical work").font(.headline)
+   ForEach(RideIntelligence.durations.indices,id:\.self) { i in
+    durabilityRow(index:i,duration:RideIntelligence.durations[i])
+   }
+   Text("Fresh windows begin before 250 kJ; late windows begin after the selected kJ. Only near-one-second contiguous power windows qualify. Paired values are from the same ride, not a controlled maximal test. Unrecorded work is excluded.").font(.caption).foregroundStyle(.secondary)
+  }
+ }
+ private func durabilityRow(index:Int,duration:Int)->some View {
+  let paired:[Double]=results.compactMap { r in
+   guard let a=r.fresh[index],let b=r.late[index],a>0 else{return nil}
+   return 100*b/a
+  }
+  let mean:Double?=paired.isEmpty ? nil:paired.reduce(0.0,+)/Double(paired.count)
+  let display=mean.map{String(format:"%.0f%% retained",$0)} ?? "Unavailable"
+  return HStack {
+   Text("\(duration/60) min")
+   Spacer()
+   Text(display)
+   Text("n=\(paired.count)").font(.caption).foregroundStyle(.secondary)
+  }
+ }
+}
+private struct IntelligenceRideRow:View {
+ let result:RideIntelligence
+ private var detail:String {
+  let work=String(format:"%.0f",result.work)
+  let decline=result.change.map{String(format:"%.1f%%",$0)} ?? "Unavailable"
+  return "\(result.blocks.count) qualifying blocks · \(work) recorded kJ · decline \(decline)"
+ }
+ struct Effort:Identifiable {
+  let id:Int
+  let text:String
+ }
+ private var efforts:[Effort] {
+  var rows:[Effort]=[]
+  for i in RideIntelligence.durations.indices {
+   guard let a=result.fresh[i],let b=result.late[i],a>0 else{continue}
+   let minutes=RideIntelligence.durations[i]/60
+   let text=String(format:"%d min: %.0f → %.0f W (%.0f%% retained)",minutes,a,b,100*b/a)
+   rows.append(Effort(id:i,text:text))
+  }
+  return rows
+ }
+ var body:some View {
+  VStack(alignment:.leading,spacing:4) {
+   Text(result.ride.date.formatted(date:.abbreviated,time:.omitted)+" · "+result.ride.name).font(.subheadline.bold())
+   Text(detail).font(.caption)
+   ForEach(efforts) { effort in Text(effort.text).font(.caption2) }
   }
  }
 }
