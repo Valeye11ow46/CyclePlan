@@ -16,10 +16,11 @@ struct Ride: Codable, Identifiable { var id = UUID(); var name = "Endurance"; va
 }
 struct Race: Codable, Identifiable { var id = UUID(); var name = ""; var date = Date(); var priority = "A" }
 struct Wellness: Codable, Identifiable { var id = UUID(); var date = Date(); var sleep: Double?; var hrv: Double?; var feeling: Double?; var restingHR: Double?; var weight: Double?; var sleepMinutes: Double?; var soreness: Double?; var lifeStress: Double?; var motivation: Double?; var ill: Bool?; var notes = "" }
-struct DataStore: Codable { var physiologyTests: [PhysiologyTest]?; var performanceTarget: Double?; var recoveryWeek: Bool?; var indoorReduction: Double?; var indoorCoach: Bool?; var physiologyVersion: Int?; var hrHigh: Double?; var exercises: [ExerciseItem]?; var hrRecovery: Double?; var hrTempo: Double?; var weeklyBudget: Double?; var hrLT1: Double?; var hrLT2: Double?; var vo2max: Double?; var mapWatts: Double?; var sleepTarget: Double?; var wellness: [Wellness]?; var profiles: [PowerRecord]?; var rivalName: String?; var ownWeight: Double?; var rivalWeight: Double?; var ftp = 300.0; var lt1: Double?; var lt2: Double?; var appearance = "System"; var rides: [Ride] = []; var library: [Ride] = []; var races: [Race] = [] }
+struct DataStore: Codable { var workoutFavourites: [String]?; var physiologyTests: [PhysiologyTest]?; var performanceTarget: Double?; var recoveryWeek: Bool?; var indoorReduction: Double?; var indoorCoach: Bool?; var physiologyVersion: Int?; var hrHigh: Double?; var exercises: [ExerciseItem]?; var hrRecovery: Double?; var hrTempo: Double?; var weeklyBudget: Double?; var hrLT1: Double?; var hrLT2: Double?; var vo2max: Double?; var mapWatts: Double?; var sleepTarget: Double?; var wellness: [Wellness]?; var profiles: [PowerRecord]?; var rivalName: String?; var ownWeight: Double?; var rivalWeight: Double?; var ftp = 300.0; var lt1: Double?; var lt2: Double?; var appearance = "System"; var rides: [Ride] = []; var library: [Ride] = []; var races: [Race] = [] }
 struct Point: Identifiable { var id: Date; var ctl: Double; var atl: Double; var form: Double }
 @main struct CyclePlanApp: App { var body: some Scene { WindowGroup { MainView() } } }
 struct MainView: View {
+ @State private var librarySchedule = false
  @State private var csvExport = false
  @State private var csvDocument = WeekCSV(text:"")
  @State private var csvName = "CyclePlan-week"
@@ -38,11 +39,18 @@ struct MainView: View {
  var start: Date { cal.dateInterval(of:.weekOfYear,for:week)!.start }
  var days: [Date] { (0..<7).compactMap{cal.date(byAdding:.day,value:$0,to:start)} }
  var weekly: [Ride] { let end=cal.date(byAdding:.day,value:7,to:start) ?? start; return data.rides.filter{$0.date>=start && $0.date<end} }
- var body: some View { NavigationSplitView { List(["Calendar","Fitness","Annual","Distribution","Wellness","Library","Power","Races","Exercises","Coach","AI Coach","Education","Gallery","Insights","Passport","Settings"],id:\.self,selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})){ item in Label(item,systemImage: icon(item)).tag(item) }.navigationTitle("CyclePlan") } detail: { VStack { switch tab { case "Fitness": fitness; case "Annual": annual; case "Distribution": DistributionView(rides:data.rides,lt1:lt1,lt2:lt2,hrBounds:data.hrBounds); case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Exercises": ExerciseLibrary(items:Binding(get:{data.exercises ?? ExerciseItem.defaults},set:{data.exercises=$0;save()})); case "Coach": CoachView(data:data,points:points,onAdd:{ new, removed in data.rides.removeAll{removed.contains($0.id) && !$0.completed && !$0.isRest}; data.rides.append(contentsOf:new);save() }); case "AI Coach": PersonalAIView(data:data,points:points,week:week,initialMode:aiMode,token:$aiToken); case "Education": EducationView(); case "Gallery": GalleryView(); case "Insights": AdvancedInsights(data:data); case "Passport": PhysiologyHistory(data:data,onSave:{ tests in data.physiologyTests=tests;save() }); case "Settings": settings.fileExporter(isPresented:$showDataBackup,document:backupDocument,contentType:.json,defaultFilename:"CyclePlan-data-backup") { result in
-  if case .failure(let e)=result {message=e.localizedDescription;showMessage=true}
- }; default: calendar.fileExporter(isPresented:$csvExport,document:csvDocument,contentType:.commaSeparatedText,defaultFilename:csvName) { result in
-  if case .failure(let e)=result {message=e.localizedDescription;showMessage=true}
- } } }.navigationTitle(tab).toolbar { Button { importing = true } label: { Label("Import ride",systemImage:"square.and.arrow.down") }; Button { editing = Ride(date:week) } label: { Label("New workout",systemImage:"plus") } } }
+ var body:some View {
+  NavigationSplitView {
+   CyclePlanSidebar(tab:$tab)
+  } detail: {
+   selectedPage
+    .navigationTitle(tab)
+    .toolbar {
+     Button {importing=true} label:{Label("Import ride",systemImage:"square.and.arrow.down")}
+     Button {editing=Ride(date:week)} label:{Label("New workout",systemImage:"plus")}
+    }
+  }
+ .tint(Color(red:0.12,green:0.55,blue:0.52))
  .preferredColorScheme(data.appearance == "Dark" ? .dark : data.appearance == "Light" ? .light : nil)
  .onAppear { guard !loadedStore else{return}; loadedStore=true
  if FileManager.default.fileExists(atPath:file.path) {
@@ -54,17 +62,104 @@ struct MainView: View {
  var entries = data.wellness ?? []; entries.removeAll { cal.isDate($0.date,inSameDayAs:updated.date) }; entries.append(updated); data.wellness=entries; if let latest=entries.filter({$0.date<=Date() && $0.weight != nil}).max(by:{$0.date<$1.date}) {data.ownWeight=latest.weight}; save(); wellnessEditing=nil
  },onDelete:{ id in data.wellness?.removeAll{$0.id==id}; save(); wellnessEditing=nil }) }
  .sheet(item:$analysing) { r in NavigationStack { RideAnalysis(ride:r,lt1:lt1,lt2:lt2,hr1:data.hrLT1 ?? 134,hr2:data.hrLT2 ?? 160,map:data.mapWatts ?? 383,vo2:data.vo2max ?? 75,hrBounds:data.hrBounds).navigationTitle(r.name).toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { analysing=nil } }; ToolbarItem(placement:.cancellationAction) { Button("Edit") { analysing=nil; DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { editing=r } } } } } }
- .sheet(item:$editing) { ride in Editor(ride:ride,ftp:lt2,lt1:lt1,indoorReduction:data.indoorReduction ?? 20,onSave:{ r in data.rides.removeAll{$0.id == r.id}; data.rides.append(r); save(); editing=nil },onLibrary:{ r in var copy=r; copy.id=UUID(); data.library.append(copy); save() },onDelete:{ id in data.rides.removeAll{$0.id==id}; save(); editing=nil }) }
+ .sheet(item:$editing,onDismiss:{librarySchedule=false}) { ride in Editor(ride:ride,ftp:lt2,lt1:lt1,indoorReduction:data.indoorReduction ?? 20,onSave:{ r in data.rides.removeAll{$0.id == r.id}; data.rides.append(r); save(); if librarySchedule {week=r.date;tab="Calendar";librarySchedule=false}; editing=nil },onLibrary:{ r in var copy=r; copy.id=UUID(); data.library.append(copy); save() },onDelete:{ id in data.rides.removeAll{$0.id==id}; save(); editing=nil }) }
  .fileImporter(isPresented:$importing,allowedContentTypes:[.xml,.data]) { result in do { let url=try result.get(); let access=url.startAccessingSecurityScopedResource(); defer { if access {url.stopAccessingSecurityScopedResource()} }; var ride=try Importer.read(url,ftp:lt2); ride.indoorOffset=data.indoorReduction ?? 20; ride.stressReference=lt2; ride.applyStress(hrThreshold:data.hrLT2 ?? 160); matchImport(ride, key: SHA256.hash(data:try Data(contentsOf:url)).map{String(format:"%02x",$0)}.joined()); save() } catch { message=error.localizedDescription; showMessage=true } }
  .confirmationDialog("Match imported ride",isPresented:$choosing,titleVisibility:.visible) { ForEach(candidates){ r in Button(r.name + String(format:" (%.0f min)",r.minutes)){ if let p=pending { attach(p,to:r.id); save() }; pending=nil } }; Button("Import separately"){if let p=pending {data.rides.append(p);save()};pending=nil}; Button("Cancel",role:.cancel){pending=nil} }
  .alert("CyclePlan",isPresented:$showMessage){ Button("OK",role:.cancel){} } message:{Text(message)}
  .sheet(isPresented:$addingRace){ NavigationStack { Form { TextField("Event name",text:$race.name); DatePicker("Date",selection:$race.date,displayedComponents:.date); Picker("Priority",selection:$race.priority){ForEach(["A","B","C"],id:\.self){Text($0)}} }.navigationTitle("Race").toolbar{Button("Save"){data.races.append(race);save();addingRace=false}} } }
  }
+ @ViewBuilder private var selectedPage:some View {
+  switch tab { case "Fitness": fitness; case "Annual": annual; case "Distribution": DistributionView(rides:data.rides,lt1:lt1,lt2:lt2,hrBounds:data.hrBounds); case "Wellness": wellnessDashboard; case "Library": library; case "Power": power; case "Races": races; case "Exercises": ExerciseLibrary(items:Binding(get:{data.exercises ?? ExerciseItem.defaults},set:{data.exercises=$0;save()})); case "Coach": CoachView(data:data,points:points,onAdd:{ new, removed in data.rides.removeAll{removed.contains($0.id) && !$0.completed && !$0.isRest}; data.rides.append(contentsOf:new);save() }); case "AI Coach": PersonalAIView(data:data,points:points,week:week,initialMode:aiMode,token:$aiToken); case "Education": EducationView(); case "Gallery": GalleryView(); case "Insights": AdvancedInsights(data:data); case "Passport": PhysiologyHistory(data:data,onSave:{ tests in data.physiologyTests=tests;save() }); case "Settings": settings.fileExporter(isPresented:$showDataBackup,document:backupDocument,contentType:.json,defaultFilename:"CyclePlan-data-backup") { result in
+  if case .failure(let e)=result {message=e.localizedDescription;showMessage=true}
+ }; default: calendar.fileExporter(isPresented:$csvExport,document:csvDocument,contentType:.commaSeparatedText,defaultFilename:csvName) { result in
+  if case .failure(let e)=result {message=e.localizedDescription;showMessage=true}
+ } }
+ }
  func matchImport(_ ride:Ride,key:String){ var r=ride; r.importedKey=key; if data.rides.contains(where:{$0.importedKey==key}) {message="Already imported";showMessage=true;return}; candidates=data.rides.filter{ !$0.completed && $0.isBike && cal.isDate($0.date,inSameDayAs:r.date) }; let close=candidates.filter{abs($0.minutes-r.minutes)<=max(10,$0.minutes*0.25)}; if candidates.count==1 && close.count==1 {attach(r,to:close[0].id)} else if candidates.isEmpty {data.rides.append(r)} else {pending=r;choosing=true} }
  func attach(_ r:Ride,to id:UUID){guard let i=data.rides.firstIndex(where:{$0.id==id}) else{return}; data.rides[i].completed=true;if r.kind == "Indoor cycling" {data.rides[i].activity=r.kind;data.rides[i].indoorOffset=r.indoorOffset};data.rides[i].stressReference=r.stressReference;data.rides[i].actualMinutes=r.minutes;data.rides[i].actualTSS=r.actualTSS;data.rides[i].stressMethod=r.stressMethod;data.rides[i].watts=r.watts;data.rides[i].samples=r.samples;data.rides[i].sampleSeconds=r.sampleSeconds;data.rides[i].importedKey=r.importedKey;data.rides[i].notes += "\n"+r.notes }
  func save(){ guard loadedStore && !storeReadFailed else{return}; do { if FileManager.default.fileExists(atPath:file.path) {let backup=file.deletingLastPathComponent().appendingPathComponent("cycleplan-previous.json");try Data(contentsOf:file).write(to:backup,options:.atomic)}; try JSONEncoder().encode(data).write(to:file,options:.atomic) } catch { message=error.localizedDescription;showMessage=true } }
- func icon(_ s:String)->String { ["AI Coach":"sparkles","Gallery":"photo.on.rectangle","Wellness":"heart.text.square","Calendar":"calendar","Fitness":"chart.xyaxis.line","Library":"books.vertical","Power":"bolt","Races":"flag.checkered","Settings":"gear"][s] ?? "circle" }
- var calendar: some View { VStack(alignment:.leading) { HStack { Button {week=cal.date(byAdding:.day,value:-7,to:week)!} label:{Image(systemName:"chevron.left")}; Text(start.formatted(date:.abbreviated,time:.omitted)).font(.title2.bold()); Button {week=cal.date(byAdding:.day,value:7,to:week)!} label:{Image(systemName:"chevron.right")}; Spacer(); Button("Today"){week=Date()}; Button { exportWeek() } label:{Label("CSV",systemImage:"square.and.arrow.up")} .help("Export selected week") }; CompactCalendarSummary(rides:weekly,points:points,hasHistory:data.rides.contains{$0.completed && !$0.isRest && $0.date < (cal.date(byAdding:.day,value:-7,to:cal.startOfDay(for:Date())) ?? Date())}); ScrollView([.horizontal,.vertical]) { HStack(alignment:.top,spacing:8){ ForEach(days,id:\.self){ day in VStack(alignment:.leading,spacing:8){ Text(day.formatted(.dateTime.weekday(.abbreviated).day())).font(.headline); wellnessCard(day); ForEach(data.rides.filter{cal.isDate($0.date,inSameDayAs:day)}){ r in Button {if r.completed && !r.isRest { analysing=r } else { editing=r }} label:{ RideCard(ride:r,lt1:lt1,lt2:lt2) }.buttonStyle(.plain) }; ForEach(data.races.filter{cal.isDate($0.date,inSameDayAs:day)}){r in Label(r.name,systemImage:"flag.checkered").foregroundStyle(.orange)}; Button {editing=Ride(date:day)} label:{Label("Add",systemImage:"plus")}; Spacer(minLength:180) }.padding(8).frame(width:145).background(.quaternary, in:RoundedRectangle(cornerRadius:8)) } } } }.padding() }
+ private var athleteProfile:CatalogAthlete {
+  CatalogAthlete(lt1:lt1,lt2:lt2,map:data.mapWatts ?? 383,reduction:data.indoorReduction ?? 20)
+ }
+ var calendar:some View {
+  VStack(alignment:.leading,spacing:9) {
+   calendarHeader
+   CompactCalendarSummary(rides:weekly,points:points,hasHistory:hasRampHistory)
+   calendarGrid
+  }.padding(12).background(Color(uiColor:.systemGroupedBackground))
+ }
+ private var hasRampHistory:Bool {
+  let boundary=cal.date(byAdding:.day,value:-7,to:cal.startOfDay(for:Date())) ?? Date()
+  return data.rides.contains{$0.completed && !$0.isRest && $0.date<boundary}
+ }
+ private var calendarHeader:some View {
+  ViewThatFits(in:.horizontal) {
+   HStack(spacing:10) {
+    weekNavigation
+    Spacer(minLength:8)
+    calendarActions
+   }
+   VStack(alignment:.leading,spacing:6) {
+    weekNavigation
+    calendarActions
+   }
+  }
+ }
+ private var weekNavigation:some View {
+  HStack(spacing:7) {
+   Button{week=cal.date(byAdding:.day,value:-7,to:week) ?? week}label:{Image(systemName:"chevron.left")}.buttonStyle(.bordered).accessibilityLabel("Previous week")
+   Text(weekTitle).font(.title3.bold()).fixedSize()
+   Button{week=cal.date(byAdding:.day,value:7,to:week) ?? week}label:{Image(systemName:"chevron.right")}.buttonStyle(.bordered).accessibilityLabel("Next week")
+  }
+ }
+ private var weekTitle:String {
+  let first=start.formatted(.dateTime.day().month(.abbreviated))
+  let last=(days.last ?? start).formatted(.dateTime.day().month(.abbreviated))
+  return first+" – "+last
+ }
+ private var calendarActions:some View {
+  HStack(spacing:6) {
+   Button("Today"){week=Date()}.buttonStyle(.bordered)
+   Button{exportWeek()}label:{Label("CSV",systemImage:"square.and.arrow.up")}.buttonStyle(.bordered).help("Export selected training week")
+   Button{tab="Library"}label:{Label("Library",systemImage:"books.vertical")}.buttonStyle(.borderedProminent)
+  }.fixedSize()
+ }
+ private var calendarGrid:some View {
+  GeometryReader { geometry in
+   let width:CGFloat=max(142,(geometry.size.width-42)/7)
+   ScrollView([.horizontal,.vertical]) {
+    HStack(alignment:.top,spacing:7) {
+     ForEach(days,id:\.self){day in calendarDay(day,width:width)}
+    }.padding(.bottom,6)
+   }
+  }
+ }
+ private func calendarDay(_ day:Date,width:CGFloat)->some View {
+  let today=cal.isDateInToday(day)
+  let sessions=data.rides.filter{cal.isDate($0.date,inSameDayAs:day)}
+  let races=data.races.filter{cal.isDate($0.date,inSameDayAs:day)}
+  return VStack(alignment:.leading,spacing:8) {
+   HStack {
+    Text(day.formatted(.dateTime.weekday(.abbreviated).day())).font(.subheadline.bold()).foregroundStyle(today ? Color.teal:Color.primary)
+    Spacer(minLength:0)
+    if today {Circle().fill(Color.teal).frame(width:7,height:7).accessibilityLabel("Today")}
+   }
+   wellnessCard(day)
+   ForEach(sessions){r in
+    Button {if r.completed && !r.isRest {analysing=r}else{editing=r}} label:{RideCard(ride:r,lt1:lt1,lt2:lt2)}.buttonStyle(.plain)
+   }
+   ForEach(races){r in Label(r.name,systemImage:"flag.checkered").font(.caption.bold()).foregroundStyle(.orange)}
+   Menu {
+    Button("Open workout builder"){editing=Ride(date:day)}
+    Button("Choose from library"){week=day;tab="Library"}
+    Button("Rest day"){editing=Ride(name:"Rest day",date:day,steps:[],activity:"Rest",trainingType:"Rest")}
+   } label:{Label("Add",systemImage:"plus.circle").font(.caption.bold()).frame(maxWidth:.infinity,alignment:.leading)}
+   Spacer(minLength:160)
+  }
+  .padding(8).frame(width:width,alignment:.topLeading)
+  .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:12))
+  .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(today ? Color.teal.opacity(0.75):Color.primary.opacity(0.06),lineWidth:today ? 1.5:1))
+ }
  func exportWeek() {
   csvDocument=WeekCSV(text:WeeklyCSV.make(start:start,days:days,rides:weekly,lt1:lt1,lt2:lt2,indoorReduction:data.indoorReduction ?? 20))
   csvName="CyclePlan-week-"+WeeklyCSV.day(start); csvExport=true
@@ -96,25 +191,35 @@ struct MainView: View {
  ReadinessPanel(report:RecoveryReport(data:data),onAI:{aiMode="Wellness Coach";tab="AI Coach"})
  SleepAdvice(entries:data.wellness ?? [],rides:data.rides,baseMinutes:data.sleepTarget ?? 480)
  Picker("Period",selection:$wellnessRange) { Text("7 days").tag(7); Text("30 days").tag(30); Text("90 days").tag(90); Text("1 year").tag(365) }.pickerStyle(.segmented)
- WellnessChart(title:"Body weight",unit:"kg",entries:wellnessEntries,keyPath: \.weight,color:.blue,maximum:nil)
- WellnessChart(title:"Sleep duration",unit:"min",entries:wellnessEntries,keyPath: \.sleepMinutes,color:.indigo,maximum:nil)
- WellnessChart(title:"Sleep score",unit:"/100",entries:wellnessEntries,keyPath: \.sleep,color:.indigo,maximum:100)
- WellnessChart(title:"HRV",unit:"ms",entries:wellnessEntries,keyPath: \.hrv,color:.pink,maximum:nil)
- WellnessChart(title:"Resting heart rate",unit:"bpm",entries:wellnessEntries,keyPath: \.restingHR,color:.red,maximum:nil)
- WellnessChart(title:"Feeling",unit:"/10",entries:wellnessEntries,keyPath: \.feeling,color:.teal,maximum:10)
- WellnessChart(title:"Muscle soreness",unit:"/10",entries:wellnessEntries,keyPath: \.soreness,color:.orange,maximum:10)
- WellnessChart(title:"Life stress",unit:"/10",entries:wellnessEntries,keyPath: \.lifeStress,color:.purple,maximum:10)
- WellnessChart(title:"Motivation",unit:"/10",entries:wellnessEntries,keyPath: \.motivation,color:.green,maximum:10)
+ wellnessCharts
  Text("Daily history").font(.headline)
  ForEach(wellnessEntries.reversed()) { entry in
  HStack { Text(entry.date.formatted(date:.abbreviated,time:.omitted)); Spacer(); wellnessCard(entry.date) }
  }
  }.padding() }
  }
+ private var wellnessCharts:some View {
+  LazyVGrid(columns:[GridItem(.adaptive(minimum:300),spacing:12)],spacing:12) {
+   WellnessChart(title:"Body weight",unit:"kg",entries:wellnessEntries,keyPath: \.weight,color:.blue,maximum:nil)
+   WellnessChart(title:"Sleep duration",unit:"min",entries:wellnessEntries,keyPath: \.sleepMinutes,color:.indigo,maximum:nil)
+   WellnessChart(title:"Sleep score",unit:"/100",entries:wellnessEntries,keyPath: \.sleep,color:.indigo,maximum:100)
+   WellnessChart(title:"HRV",unit:"ms",entries:wellnessEntries,keyPath: \.hrv,color:.pink,maximum:nil)
+   WellnessChart(title:"Resting heart rate",unit:"bpm",entries:wellnessEntries,keyPath: \.restingHR,color:.red,maximum:nil)
+   WellnessChart(title:"Feeling",unit:"/10",entries:wellnessEntries,keyPath: \.feeling,color:.teal,maximum:10)
+   WellnessChart(title:"Muscle soreness",unit:"/10",entries:wellnessEntries,keyPath: \.soreness,color:.orange,maximum:10)
+   WellnessChart(title:"Life stress",unit:"/10",entries:wellnessEntries,keyPath: \.lifeStress,color:.purple,maximum:10)
+   WellnessChart(title:"Motivation",unit:"/10",entries:wellnessEntries,keyPath: \.motivation,color:.green,maximum:10)
+  }
+ }
  var points: [Point] { let today=cal.startOfDay(for:Date()); let first=min(data.rides.map{cal.startOfDay(for:$0.date)}.min() ?? today,cal.date(byAdding:.day,value:-42,to:today)!); let last=max(data.rides.map{cal.startOfDay(for:$0.date)}.max() ?? today,cal.date(byAdding:.day,value:42,to:today)!); var day=first; var ctl=0.0; var atl=0.0; var result:[Point]=[]; while day<=last && result.count<10000 { let stress=data.rides.filter{cal.isDate($0.date,inSameDayAs:day) && ($0.completed || day>=today)}.reduce(0){$0+$1.tss}; let form=ctl-atl; ctl += (stress-ctl)*(1-exp(-1.0/42)); atl += (stress-atl)*(1-exp(-1.0/7)); result.append(Point(id:day,ctl:ctl,atl:atl,form:form)); day=cal.date(byAdding:.day,value:1,to:day)! }; return result }
  var fitness: some View { ScrollView { VStack(alignment:.leading){ Text("Fitness • Fatigue • Form").font(.title2.bold()); Text("42-day fitness, 7-day fatigue; future values use planned rides. Starts at zero before recorded history.").foregroundStyle(.secondary); Chart { ForEach(points){ p in LineMark(x:.value("Date",p.id),y:.value("Load",p.ctl),series:.value("Series","Fitness")).foregroundStyle(.blue); LineMark(x:.value("Date",p.id),y:.value("Load",p.atl),series:.value("Series","Fatigue")).foregroundStyle(.pink); LineMark(x:.value("Date",p.id),y:.value("Load",p.form),series:.value("Series","Form")).foregroundStyle(.orange) }; RuleMark(x:.value("Today",Date())).lineStyle(StrokeStyle(dash:[4])) }.frame(height:360); Text("Blue: fitness · Pink: fatigue · Orange: form"); PhysiologyOverview(data:data,lt1:lt1,lt2:lt2) }.padding() } }
  var annual: some View { let end=cal.dateInterval(of:.month,for:Date())!.start; let months=(0..<12).compactMap{cal.date(byAdding:.month,value:$0-11,to:end)}; return ScrollView { VStack(alignment:.leading,spacing:20){Text("Last 12 calendar months · completed rides").font(.headline); Text("Training hours").font(.title2); Chart(months,id:\.self){m in BarMark(x:.value("Month",m,unit:.month),y:.value("Hours",data.rides.filter{$0.completed && cal.isDate($0.date,equalTo:m,toGranularity:.month)}.reduce(0){$0+($1.actualMinutes ?? $1.minutes)}/60))}.frame(height:260); Text("Training stress (estimated TSS)").font(.title2); Chart(months,id:\.self){m in BarMark(x:.value("Month",m,unit:.month),y:.value("TSS",data.rides.filter{$0.completed && cal.isDate($0.date,equalTo:m,toGranularity:.month)}.reduce(0){$0+$1.tss}))}.frame(height:260) }.padding() } }
- var library: some View { List { ForEach(data.library){ r in HStack{ RideCard(ride:r,lt1:lt1,lt2:lt2); Spacer(); Button("Schedule"){var copy=r;copy.id=UUID();copy.date=week;copy.completed=false;copy.actualMinutes=nil;copy.actualTSS=nil;copy.watts=[];copy.samples=nil;copy.importedKey=nil;editing=copy} }.swipeActions{Button("Delete",role:.destructive){data.library.removeAll{$0.id==r.id};save()}} }; if data.library.isEmpty {Text("Save a workout to your library from the workout editor.")} } }
+ var library:some View {
+  WorkoutCatalogueView(profile:athleteProfile,saved:data.library,date:week,
+   favourites:Binding(get:{data.workoutFavourites ?? []},set:{data.workoutFavourites=$0;save()}),
+   onSchedule:{ride in librarySchedule=true;editing=ride},
+   onDelete:{id in data.library.removeAll{$0.id==id};data.workoutFavourites?.removeAll{$0=="custom:"+id.uuidString};save()})
+ }
  var power: some View { PowerProfile(records:Binding(get:{data.profiles ?? PowerRecord.defaults},set:{data.profiles=$0;save()}), rival:Binding(get:{data.rivalName ?? "Rival"},set:{data.rivalName=$0;save()}), ownWeight:Binding(get:{data.ownWeight},set:{data.ownWeight=$0;save()}), rivalWeight:Binding(get:{data.rivalWeight},set:{data.rivalWeight=$0;save()}), rides:data.rides) }
 
  var races: some View { List { Button("Add event"){race=Race();addingRace=true}; ForEach(data.races.sorted{$0.date<$1.date}){r in HStack{Text(r.priority).bold();Text(r.name);Spacer();Text(r.date.formatted(date:.abbreviated,time:.omitted));Text("\(cal.dateComponents([.day],from:cal.startOfDay(for:Date()),to:cal.startOfDay(for:r.date)).day ?? 0) days")}.swipeActions{Button("Delete",role:.destructive){data.races.removeAll{$0.id==r.id};save()}}} } }
@@ -131,7 +236,31 @@ struct MainView: View {
  Section("Physiology") { TextField("LT1 heart rate (bpm)",value:Binding(get:{data.hrLT1 ?? 134},set:{data.hrLT1=$0}),format:.number); TextField("LT2 heart rate (bpm)",value:Binding(get:{data.hrLT2 ?? 160},set:{data.hrLT2=$0}),format:.number); TextField("VO2 max (mL/kg/min)",value:Binding(get:{data.vo2max ?? 75},set:{data.vo2max=$0}),format:.number); TextField("MAP (W)",value:Binding(get:{data.mapWatts ?? 383},set:{data.mapWatts=$0}),format:.number) }; TextField("Base sleep target (minutes)",value:Binding(get:{data.sleepTarget ?? 480},set:{data.sleepTarget=$0}),format:.number); TextField("LT1 (watts)",value:Binding(get:{lt1},set:{data.lt1=$0}),format:.number); TextField("LT2 (watts)",value:Binding(get:{lt2},set:{data.lt2=$0}),format:.number); Picker("Appearance",selection:$data.appearance){ForEach(["System","Light","Dark"],id:\.self){Text($0)}}.onChange(of:data.appearance){_ in save()}; Button("Save settings"){save()}.disabled(lt1<=0 || lt2<=lt1 || (data.hrLT1 ?? 134)<=0 || (data.hrLT2 ?? 160)<=(data.hrLT1 ?? 134) || (data.mapWatts ?? 383)<=0 || (data.vo2max ?? 75)<=0 || !data.validHR || (data.weeklyBudget ?? 10)<=0); Section("Heart rate zones"){ TextField("Z1 upper boundary",value:Binding(get:{data.hrRecovery ?? 121},set:{data.hrRecovery=$0}),format:.number); Text("Z2 upper: \(data.hrLT1 ?? 134, specifier: "%.0f") bpm"); TextField("Z3 upper boundary",value:Binding(get:{data.hrTempo ?? 154},set:{data.hrTempo=$0}),format:.number); Text("Z4 upper: \(data.hrLT2 ?? 160, specifier: "%.0f") bpm"); TextField("Z5 upper boundary",value:Binding(get:{data.hrHigh ?? 174},set:{data.hrHigh=$0}),format:.number); Text("Z6: above Z5"); Text("Save settings above to persist changes.").font(.caption) }; Section("Indoor cycling"){Slider(value:Binding(get:{data.indoorReduction ?? 20},set:{data.indoorReduction=$0}),in:0...50,step:5);Text("Indoor reduction: \(data.indoorReduction ?? 20, specifier: "%.0f") W");Toggle("Coach prescribes indoor rides",isOn:Binding(get:{data.indoorCoach ?? false},set:{data.indoorCoach=$0}));Button("Save indoor settings"){save()}}; Section("Coaching"){Stepper("Target: \(data.performanceTarget ?? 16, specifier: "%.0f") h/week",value:Binding(get:{data.performanceTarget ?? 16},set:{data.performanceTarget=$0}),in:15...20,step:1);Toggle("Recovery week",isOn:Binding(get:{data.recoveryWeek ?? false},set:{data.recoveryWeek=$0}));Text("Target includes strength; recovery and recent history may lower the prescription.");Button("Save coaching settings"){save()}}; Section("Power zones"){Text("Z1: below \(Int(lt1*180/220)) W");Text("Z2: to \(Int(lt1)) W");Text("Z3: to \(Int(lt1+(lt2-lt1)*2/3)) W");Text("Z4: to \(Int(lt2)) W");Text("Z5: to \(Int(lt2*320/280)) W");Text("Z6: above Z5")} } }
 
 }
-struct RideCard: View { let ride:Ride; let lt1:Double; let lt2:Double; var body:some View { VStack(alignment:.leading){ Text(ride.name).font(.subheadline.bold()); Text(ride.kind).font(.caption2); Text(ride.trainingType ?? TrainingBands.suggest(ride,lt1:lt1,lt2:lt2)).font(.caption2); Text(String(format:"%.0f min · %.0f TSS",ride.completed ? (ride.actualMinutes ?? ride.minutes) : ride.minutes,ride.tss)).font(.caption); GeometryReader{g in HStack(alignment:.bottom,spacing:1){ForEach(ride.steps){s in Rectangle().fill(ride.completed ? Color.green : Color.blue).frame(width:max(1,g.size.width*CGFloat(s.minutes/max(1,ride.minutes))-1),height:min(32,CGFloat(s.percent)/4))}}.frame(maxHeight:.infinity,alignment:.bottom)}.frame(height:32); Text(ride.completed ? "Completed" : "Planned").font(.caption2) }.padding(7).background((ride.completed ? Color.green : Color.blue).opacity(0.15),in:RoundedRectangle(cornerRadius:6)) } }
+struct RideCard:View {
+ let ride:Ride
+ let lt1:Double
+ let lt2:Double
+ private var statusColor:Color {ride.isRest ? .secondary:(ride.completed ? .green:.teal)}
+ private var duration:Double {ride.completed ? (ride.actualMinutes ?? ride.minutes):ride.minutes}
+ private var statLine:String {durationText(duration)+String(format:" · %.0f TSS",ride.tss)}
+ var body:some View {
+  VStack(alignment:.leading,spacing:5) {
+   HStack(spacing:4) {
+    Image(systemName:ride.isRest ? "moon.zzz":(ride.completed ? "checkmark.circle.fill":"calendar")).foregroundStyle(statusColor)
+    Text(ride.isRest ? "Rest":(ride.completed ? "Completed":"Planned")).font(.caption2.bold()).foregroundStyle(statusColor)
+   }
+   Text(ride.name).font(.subheadline.bold()).fixedSize(horizontal:false,vertical:true)
+   if !ride.isRest {
+    Text(ride.kind+" · "+(ride.trainingType ?? TrainingBands.suggest(ride,lt1:lt1,lt2:lt2))).font(.caption2).foregroundStyle(.secondary)
+    Text(statLine).font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+    if ride.isBike {WorkoutBars(steps:ride.steps,lt1:lt1,lt2:lt2,reduction:ride.reduction,completed:ride.completed).frame(height:29)}
+   }
+  }.padding(8).frame(maxWidth:.infinity,alignment:.leading)
+   .background(statusColor.opacity(0.09),in:RoundedRectangle(cornerRadius:9))
+   .overlay(alignment:.leading){RoundedRectangle(cornerRadius:2).fill(statusColor).frame(width:3).padding(.vertical,6)}
+   .accessibilityElement(children:.combine)
+ }
+}
 struct Editor: View { @State var ride:Ride; let ftp:Double; let lt1:Double; let indoorReduction:Double; var effectiveFTP:Double {max(1,ftp-(ride.kind == "Indoor cycling" ? indoorReduction : 0))}; var effectiveLT1:Double {lt1-(ride.kind == "Indoor cycling" ? indoorReduction : 0)}; let onSave:(Ride)->Void; let onLibrary:(Ride)->Void; let onDelete:(UUID)->Void; @Environment(\.dismiss) var dismiss; @State private var exporting=false; @State private var savedLibrary=false
  var body:some View { NavigationStack { Form { Section("Workout"){TextField("Name",text:$ride.name);Picker("Activity",selection:Binding(get:{ride.kind},set:{ kind in ride.activity=kind; ride.indoorOffset=indoorReduction; if kind == "Rest" {ride.name="Rest day";ride.steps=[];ride.actualMinutes=0;ride.actualTSS=0;ride.manualStress=0;ride.trainingType="Rest"} else if ride.name == "Rest day" {ride.name=kind;ride.steps=[Step()];ride.actualMinutes=nil;ride.actualTSS=nil;ride.manualStress=nil;ride.trainingType=nil} })){ForEach(["Cycling","Indoor cycling","Cyclocross","Running","Strength","Rest"],id:\.self){Text($0)}};TrainingTypePicker(ride:$ride,lt1:lt1,lt2:ftp);DatePicker("Date",selection:$ride.date,displayedComponents:.date);Toggle("Completed",isOn:$ride.completed);TextField("Notes",text:$ride.notes,axis:.vertical);if ride.isBike {Text(String(format:"%.0f min · IF %.2f · %.0f TSS",ride.minutes,ride.intensity,ride.tss))} else {Text(String(format:"%.0f min · %.0f TSS",ride.minutes,ride.tss))}; if !ride.isRest { TextField("Planned TSS override",value:$ride.manualStress,format:.number); if ride.completed {TextField("Actual duration (min)",value:$ride.actualMinutes,format:.number);TextField("Actual TSS (optional)",value:$ride.actualTSS,format:.number); TextField("Carbohydrates consumed (g)",value:$ride.actualCarbs,format:.number);TextField("Session RPE (1–10)",value:$ride.effort,format:.number)} } }; if ride.isBike { Section("Fuelling"){ let carbs=ride.steps.reduce(0.0){$0 + $1.minutes/60 * ($1.percent*effectiveFTP/100 <= effectiveLT1 ? 45 : 60)}; Text(String(format:"%.0f g carbohydrate total",carbs)); Text("45 g/h easy · 60 g/h above LT1"); if let actual=ride.actualMinutes {Text(String(format:"Actual duration: %.0f min",actual))} }; Section("Intervals"){ForEach($ride.steps){$s in VStack(alignment:.leading){HStack{TextField("Minutes",value:$s.minutes,format:.number).keyboardType(.decimalPad);Text("min");TextField("LT2 %",value:$s.percent,format:.number).keyboardType(.decimalPad);Text("% LT2")};Text("\(Int(max(0,min(10000,effectiveFTP*s.percent/100)))) W").font(.caption)}}.onDelete{ride.steps.remove(atOffsets:$0)};Button("Add interval"){ride.steps.append(Step())};Button("Add 5 × 4 min VO2 set"){for _ in 0..<5 {ride.steps.append(Step(minutes:4,percent:115));ride.steps.append(Step(minutes:4,percent:50))}} } } else if !ride.isRest { Section("Session details"){ TextField("Duration (minutes)",value:Binding(get:{ride.minutes},set:{ride.steps=[Step(minutes:$0,percent:0)]}),format:.number); TextField("Distance (km, optional)",value:$ride.distanceKM,format:.number); TextField("Effort (1–10)",value:$ride.effort,format:.number); if ride.kind == "Strength" {TextField("Exercises, sets, reps and weights",text:Binding(get:{ride.strengthDetails ?? ""},set:{ride.strengthDetails=$0}),axis:.vertical)}; Text("Enter training stress manually; cycling power TSS is not used.").font(.caption) } }; Section {Button(savedLibrary ? "Saved to library" : "Save to library"){onLibrary(ride);savedLibrary=true};if ride.isBike {Button("Export Zwift ZWO"){exporting=true}};Button("Delete workout",role:.destructive){onDelete(ride.id)} } }.navigationTitle("Workout builder").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){ride.indoorOffset=indoorReduction; ride.steps=ride.steps.filter{$0.minutes>0 && $0.percent>=0};onSave(ride)}.disabled(ride.name.isEmpty || ride.steps.contains{$0.minutes<=0 || $0.percent<0 || $0.percent>300} || (ride.manualStress ?? 0)<0 || (ride.actualTSS ?? 0)<0 || (ride.actualMinutes ?? 0)<0)}} }.fileExporter(isPresented:$exporting,document:ZWO(ride:ride,ratio:effectiveFTP/300),contentType:UTType(filenameExtension:"zwo") ?? .xml,defaultFilename:ride.name+".zwo"){_ in} }
 }
@@ -1392,5 +1521,863 @@ private enum CycleAIRelay {
    }
   }
   return "Unable to complete request: "+error.localizedDescription
+ }
+}
+
+
+// MARK: - App navigation
+private struct CyclePlanSidebar:View {
+ @Binding var tab:String
+ private let groups:[(String,[String])]=[
+  ("Plan",["Calendar","Library","Races","Coach","AI Coach"]),
+  ("Performance",["Fitness","Insights","Distribution","Annual","Power","Passport"]),
+  ("Athlete",["Wellness","Exercises","Gallery","Education"]),
+  ("App",["Settings"])
+ ]
+ private func icon(_ name:String)->String {
+  switch name {
+  case "Calendar":return "calendar"
+  case "Library":return "books.vertical"
+  case "Races":return "flag.checkered"
+  case "Coach":return "list.bullet.clipboard"
+  case "AI Coach":return "sparkles"
+  case "Fitness":return "chart.xyaxis.line"
+  case "Insights":return "chart.bar.xaxis"
+  case "Distribution":return "chart.pie"
+  case "Annual":return "calendar.badge.clock"
+  case "Power":return "bolt"
+  case "Passport":return "person.text.rectangle"
+  case "Wellness":return "heart.text.square"
+  case "Exercises":return "dumbbell"
+  case "Gallery":return "photo.on.rectangle"
+  case "Education":return "book"
+  default:return "gearshape"
+  }
+ }
+ var body:some View {
+  List(selection:Binding<String?>(get:{tab},set:{tab=$0 ?? "Calendar"})) {
+   ForEach(groups.indices,id:\.self){i in
+    Section(groups[i].0) {
+     ForEach(groups[i].1,id:\.self){name in
+      Label(name,systemImage:icon(name)).font(.body.weight(tab==name ? .semibold:.regular)).tag(name)
+     }
+    }
+   }
+  }.listStyle(.sidebar).navigationTitle("CyclePlan")
+ }
+}
+
+// MARK: - Workout catalogue (original templates with evidence notes)
+private enum CatalogAnchor:String {case lt1,lt2,map,gap}
+private struct CatalogTarget {
+ let anchor:CatalogAnchor
+ let factor:Double
+ func watts(_ a:CatalogAthlete)->Double {
+  switch anchor {
+  case .lt1:return a.lt1*factor
+  case .lt2:return a.lt2*factor
+  case .map:return a.map*factor
+  case .gap:return a.lt1+(a.lt2-a.lt1)*factor
+  }
+ }
+}
+private struct CatalogInterval {
+ let minutes:Double
+ let target:CatalogTarget
+}
+private struct CatalogAthlete {
+ let lt1:Double
+ let lt2:Double
+ let map:Double
+ let reduction:Double
+ func offset(_ indoor:Bool)->Double {indoor ? min(max(0,reduction),max(0,lt2-1)):0}
+ func reference(_ indoor:Bool)->Double {max(1,lt2-offset(indoor))}
+ func watts(_ t:CatalogTarget,indoor:Bool)->Double {
+  let raw=max(1,t.watts(self)-offset(indoor))
+  return min(raw,3*reference(indoor))
+ }
+ func zone(_ target:CatalogTarget,indoor:Bool)->Int {
+  let w=watts(target,indoor:indoor)+offset(indoor)
+  let boundaries:[Double]=[lt1*180/220,lt1,lt1+(lt2-lt1)*2/3,lt2,lt2*320/280]
+  return (boundaries.firstIndex(where:{w<=$0}) ?? 5)+1
+ }
+}
+private struct CatalogWorkout:Identifiable {
+ let id:String
+ let name:String
+ let category:String
+ let focus:String
+ let detail:String
+ let source:String
+ let intervals:[CatalogInterval]
+ let primary:CatalogTarget
+ let activity:String
+ let advanced:Bool
+ init(id:String,name:String,category:String,focus:String,detail:String,source:String,encoded:String,primary:CatalogTarget,activity:String,advanced:Bool) {
+  self.id=id;self.name=name;self.category=category;self.focus=focus;self.detail=detail;self.source=source;self.primary=primary;self.activity=activity;self.advanced=advanced
+  self.intervals=encoded.split(separator:";").compactMap { token in
+   let p=token.split(separator:"/")
+   guard p.count==3,let m=Double(p[0]),m>0,let a=CatalogAnchor(rawValue:String(p[1])),let f=Double(p[2]),f>0 else{return nil}
+   return CatalogInterval(minutes:m,target:CatalogTarget(anchor:a,factor:f))
+  }
+ }
+ var minutes:Double {intervals.reduce(0.0){$0+$1.minutes}}
+ func ride(athlete:CatalogAthlete,indoor:Bool,date:Date)->Ride {
+  let useIndoor=indoor && activity != "Cyclocross"
+  let ref=athlete.reference(useIndoor)
+  let steps=intervals.map { interval in
+   Step(minutes:interval.minutes,percent:100*athlete.watts(interval.target,indoor:useIndoor)/ref)
+  }
+  let provenance=CatalogueEvidence.info(source)
+  let note=detail+"\nOriginal CyclePlan template; "+provenance.label+". "+provenance.detail+"\nSelect a suitable session and adjust targets to your recovery. Indoor targets use the configured reduction."
+  return Ride(name:name,date:date,steps:steps,notes:note,activity:useIndoor ? "Indoor cycling":activity,trainingType:focus,indoorOffset:athlete.reduction)
+ }
+}
+private struct CatalogueEvidence {
+ let label:String
+ let detail:String
+ let url:String?
+ static func info(_ key:String)->CatalogueEvidence {
+  switch key {
+  case "grandtour":return .init(label:"Grand Tour training observations",detail:"Published Giro and Tour case studies motivate the endurance-focused collection. Durations here are original alternatives, not rider files.",url:"https://pubmed.ncbi.nlm.nih.gov/37709277/")
+  case "lab":return .init(label:"Athlete threshold development",detail:"Uses your existing LT1/LT2 reference settings and previously discussed laboratory progression; not a new laboratory prescription.",url:nil)
+  case "intervals":return .init(label:"Seiler et al. · aerobic intervals",detail:"Research on sustained work intervals informed the structure; the power and recovery targets here are original, adjustable starting points.",url:"https://pubmed.ncbi.nlm.nih.gov/21812820/")
+  case "short":return .init(label:"Rønnestad et al. · short intervals",detail:"Elite-cyclist short-interval research informed this family. These are adapted templates, not an exact study protocol.",url:"https://pubmed.ncbi.nlm.nih.gov/31977120/")
+  case "sprints":return .init(label:"Sprint training research",detail:"Elite cycling sprint research motivates short efforts and adequate recovery; use your own ability, never a fixed maximal target.",url:"https://pubmed.ncbi.nlm.nih.gov/33041839/")
+  case "sprint-pro":return .init(label:"Professional road sprint demands",detail:"Observed changes in power before road sprints inspired the controlled surges; not a file from a professional rider.",url:"https://pubmed.ncbi.nlm.nih.gov/26252551/")
+  case "cadence":return .init(label:"Low cadence systematic review",detail:"Evidence is mixed. Cadence drills are optional technique cues, not guaranteed performance improvements.",url:"https://pubmed.ncbi.nlm.nih.gov/28095074/")
+  case "durability":return .init(label:"Professional cycling durability study",detail:"Inspired by maintaining power as work accumulates; prior intensity, conditions and recovery also matter.",url:"https://pubmed.ncbi.nlm.nih.gov/33731651/")
+  case "pacing":return .init(label:"Cycling time-trial pacing research",detail:"Practice pacing and position in context; intervals here are original examples.",url:"https://pubmed.ncbi.nlm.nih.gov/21165802/")
+  case "cx":return .init(label:"Cyclocross physiological demands",detail:"A small race study reported high sustained physiological strain. The varied efforts here are original training examples, not a race power file.",url:"https://doi.org/10.17140/SEMOJ-3-152")
+  case "mtb":return .init(label:"Elite XCO race power profiles",detail:"International cross-country race power distribution motivated these variable intensity templates.",url:"https://pubmed.ncbi.nlm.nih.gov/29688109/")
+  case "track":return .init(label:"Elite track pacing observations",detail:"Pursuit pacing research informed the controlled repeats; use suitable supervision and equipment.",url:"https://pubmed.ncbi.nlm.nih.gov/19567923/")
+  default:return .init(label:"CyclePlan coaching template",detail:"Original practical workout design. Not a quotation of a professional athlete's programme or a scientifically validated protocol.",url:nil)
+  }
+ }
+}
+private enum CatalogueStyle {
+ static let categories=["Recovery","Endurance","LT1","Tempo","LT2 & threshold","Over-unders","VO₂ & MAP","Anaerobic","Sprints","Cadence & skills","Durability","Race preparation","Cyclocross","Benchmark","Climbing","Gravel & mixed terrain","Mountain bike","Track & pursuit"]
+ static func color(_ category:String)->Color {
+  switch category {
+  case "Recovery":return Color(red:0.22,green:0.58,blue:0.57)
+  case "Endurance","LT1":return Color(red:0.22,green:0.56,blue:0.32)
+  case "Tempo","Cadence & skills":return Color(red:0.67,green:0.42,blue:0.12)
+  case "LT2 & threshold","Over-unders":return Color(red:0.76,green:0.30,blue:0.21)
+  case "VO₂ & MAP","Anaerobic","Sprints":return Color(red:0.63,green:0.27,blue:0.56)
+  case "Cyclocross","Climbing","Gravel & mixed terrain","Mountain bike":return Color(red:0.31,green:0.43,blue:0.70)
+  default:return Color(red:0.18,green:0.45,blue:0.69)
+  }
+ }
+ static func icon(_ category:String)->String {
+  switch category {
+  case "Recovery":return "heart"
+  case "Endurance":return "bicycle"
+  case "LT1":return "gauge"
+  case "Tempo":return "metronome"
+  case "LT2 & threshold":return "speedometer"
+  case "Over-unders":return "waveform.path"
+  case "VO₂ & MAP":return "lungs"
+  case "Anaerobic","Sprints":return "bolt.fill"
+  case "Cadence & skills":return "arrow.triangle.2.circlepath"
+  case "Durability":return "clock"
+  case "Race preparation":return "flag.checkered"
+  case "Cyclocross","Gravel & mixed terrain","Mountain bike":return "bicycle"
+  case "Climbing":return "mountain.2"
+  case "Track & pursuit":return "stopwatch"
+  default:return "chart.xyaxis.line"
+  }
+ }
+ static func zoneColor(_ zone:Int)->Color {
+  switch zone {
+  case 1:return .gray
+  case 2:return .teal
+  case 3:return .green
+  case 4:return .orange
+  case 5:return .red
+  default:return .purple
+  }
+ }
+}
+private struct WorkoutBars:View {
+ let steps:[Step]
+ let lt1:Double
+ let lt2:Double
+ let reduction:Double
+ var completed=false
+ private var total:Double {steps.filter{$0.minutes.isFinite && $0.minutes>0 && $0.percent.isFinite}.reduce(0.0){$0+$1.minutes}}
+ var body:some View {
+  Canvas {context,size in
+   guard total>0 else{return}
+   let peak=max(120,steps.map{$0.percent}.filter{$0.isFinite}.max() ?? 120)
+   let bounds:[Double]=[lt1*180/220,lt1,lt1+(lt2-lt1)*2/3,lt2,lt2*320/280]
+   var current=0.0
+   for step in steps where step.minutes.isFinite && step.minutes>0 && step.percent.isFinite {
+    let width=Double(size.width)*step.minutes/total
+    let fraction=max(0,min(1,step.percent/peak))
+    let h=max(2,Double(size.height)*fraction)
+    let outdoor=step.percent*max(1,lt2-reduction)/100+reduction
+    let zone=(bounds.firstIndex(where:{outdoor<=$0}) ?? 5)+1
+    let rect=CGRect(x:current,y:Double(size.height)-h,width:max(0.25,width-0.6),height:h)
+    context.fill(Path(roundedRect:rect,cornerRadius:1.5),with:.color(completed ? .green:CatalogueStyle.zoneColor(zone)))
+    current+=width
+   }
+  }.accessibilityLabel("Planned interval power profile")
+ }
+}
+private struct LibraryEntry:Identifiable {
+ let id:String
+ let template:CatalogWorkout?
+ let custom:Ride?
+ init(template:CatalogWorkout){self.id="catalog:"+template.id;self.template=template;self.custom=nil}
+ init(custom:Ride){self.id="custom:"+custom.id.uuidString;self.custom=custom;self.template=nil}
+ var name:String {template?.name ?? custom?.name ?? "Workout"}
+ var category:String {template?.category ?? "My workouts"}
+ var minutes:Double {template?.minutes ?? custom?.minutes ?? 0}
+ func ride(profile:CatalogAthlete,indoor:Bool,date:Date)->Ride {
+  if let t=template {return t.ride(athlete:profile,indoor:indoor,date:date)}
+  var r=custom ?? Ride()
+  r.id=UUID();r.date=date;r.completed=false
+  r.steps=r.steps.map{Step(minutes:$0.minutes,percent:$0.percent)}
+  r.actualMinutes=nil;r.actualTSS=nil;r.watts=[];r.samples=nil;r.importedKey=nil
+  r.actualCarbs=nil;r.stressMethod=nil;r.stressReference=nil
+  r.indoorOffset=profile.reduction
+  return r
+ }
+}
+private struct WorkoutCatalogueView:View {
+ let profile:CatalogAthlete
+ let saved:[Ride]
+ let date:Date
+ @Binding var favourites:[String]
+ let onSchedule:(Ride)->Void
+ let onDelete:(UUID)->Void
+ @State private var query=""
+ @State private var collection="All"
+ @State private var category="All categories"
+ @State private var zone=0
+ @State private var length="Any duration"
+ @State private var sort="Featured"
+ @State private var indoor=false
+ @State private var selected:LibraryEntry?
+ @State private var pending:Ride?
+ @State private var showSources=false
+ @State private var confirmingDelete:Ride?
+ init(profile:CatalogAthlete,saved:[Ride],date:Date,favourites:Binding<[String]>,onSchedule:@escaping (Ride)->Void,onDelete:@escaping (UUID)->Void) {
+  self.profile=profile;self.saved=saved;self.date=date;_favourites=favourites;self.onSchedule=onSchedule;self.onDelete=onDelete
+ }
+ private let modes=["All","Favourites","My workouts"]
+ private let lengths=["Any duration","≤ 60 min","61–120 min","> 120 min"]
+ private let sorts=["Featured","Shortest","Longest","A–Z"]
+ private var entries:[LibraryEntry] {
+  var all=CyclingCatalogue.all.map{LibraryEntry(template:$0)}
+  all += saved.map{LibraryEntry(custom:$0)}
+  return all
+ }
+ private var filtered:[LibraryEntry] {
+  let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
+  var list=entries.filter { entry in
+   if collection=="Favourites" && !favourites.contains(entry.id){return false}
+   if collection=="My workouts" && entry.custom==nil{return false}
+   if category != "All categories" && entry.category != category{return false}
+   if zone>0 {
+    if let t=entry.template {
+     let z=profile.zone(t.primary,indoor:indoor && t.activity != "Cyclocross")
+     if z != zone{return false}
+    } else {return false}
+   }
+   if !term.isEmpty {
+    let focus=entry.template?.focus ?? entry.custom?.kind ?? ""
+    let detail=entry.template?.detail ?? entry.custom?.notes ?? ""
+    let text=[entry.name,entry.category,focus,detail].joined(separator:" ")
+    if !text.localizedCaseInsensitiveContains(term){return false}
+   }
+   switch length {
+   case "≤ 60 min":return entry.minutes<=60
+   case "61–120 min":return entry.minutes>60 && entry.minutes<=120
+   case "> 120 min":return entry.minutes>120
+   default:return true
+   }
+  }
+  if sort=="Shortest" {list.sort{$0.minutes<$1.minutes}}
+  else if sort=="Longest" {list.sort{$0.minutes>$1.minutes}}
+  else if sort=="A–Z" {list.sort{$0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending}}
+  return list
+ }
+ private var showDiscovery:Bool {query.isEmpty && collection=="All" && category=="All categories" && zone==0 && length=="Any duration"}
+ var body:some View {
+  ScrollView {
+   VStack(alignment:.leading,spacing:18) {
+    libraryHeader
+    filterSection
+    if showDiscovery {discovery}
+    resultList
+   }.padding(16)
+  }
+  .background(Color(uiColor:.systemGroupedBackground))
+  .sheet(item:$selected,onDismiss:presentPending) { entry in
+   WorkoutCatalogueDetail(entry:entry,profile:profile,date:date,initialIndoor:indoor,isFavourite:favourites.contains(entry.id),onFavourite:{toggle(entry.id)},onSchedule:{ride in pending=ride;selected=nil})
+  }
+  .sheet(isPresented:$showSources){CatalogueSourcesView()}
+  .confirmationDialog("Delete saved workout?",isPresented:Binding(get:{confirmingDelete != nil},set:{if !$0{confirmingDelete=nil}}),titleVisibility:.visible,presenting:confirmingDelete) { ride in
+   Button("Delete from My workouts",role:.destructive) {onDelete(ride.id);confirmingDelete=nil}
+   Button("Cancel",role:.cancel){confirmingDelete=nil}
+  }
+ }
+ private var libraryHeader:some View {
+  VStack(alignment:.leading,spacing:8) {
+   HStack {
+    VStack(alignment:.leading,spacing:4) {
+     Text("Find your next ride").font(.largeTitle.bold())
+     Text("\(CyclingCatalogue.all.count) structured sessions · \(saved.count) saved").font(.subheadline).foregroundStyle(.secondary)
+    }
+    Spacer()
+    Button{showSources=true}label:{Image(systemName:"book").font(.title2).padding(10)}
+     .accessibilityLabel("Workout research and sources")
+   }
+   HStack {
+    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+    TextField("Search workouts, e.g. LT1 or cyclocross",text:$query)
+     .textInputAutocapitalization(.never).autocorrectionDisabled()
+    if !query.isEmpty {Button{query=""}label:{Image(systemName:"xmark.circle.fill")}.accessibilityLabel("Clear search")}
+   }.padding(12).background(.regularMaterial,in:RoundedRectangle(cornerRadius:12))
+  }
+ }
+ private var filterSection:some View {
+  VStack(alignment:.leading,spacing:10) {
+   Picker("Collection",selection:$collection){ForEach(modes,id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
+    .onChange(of:collection){_ in category="All categories";zone=0}
+   ScrollView(.horizontal,showsIndicators:false) {
+    HStack(spacing:10) {
+     categoryMenu
+     zoneMenu
+     durationMenu
+     sortMenu
+     Toggle("Indoor targets",isOn:$indoor).toggleStyle(.switch).fixedSize()
+     if !showDiscovery {Button("Reset"){query="";collection="All";category="All categories";zone=0;length="Any duration";sort="Featured"}}
+    }.padding(.vertical,3)
+   }
+  }
+ }
+ private var categoryMenu:some View {
+  Menu {
+   Button("All categories"){category="All categories"}
+   ForEach(CatalogueStyle.categories+["My workouts"],id:\.self){c in Button(c){category=c}}
+  } label:{Label(category,systemImage:"square.grid.2x2")}.buttonStyle(.bordered)
+ }
+ private var zoneMenu:some View {
+  Menu {
+   Button("All target zones"){zone=0}
+   ForEach(1...6,id:\.self){z in Button("Zone \(z)"){zone=z}}
+  } label:{Label(zone==0 ? "All zones":"Zone \(zone)",systemImage:"waveform.path")}.buttonStyle(.bordered)
+ }
+ private var durationMenu:some View {
+  Menu {ForEach(lengths,id:\.self){v in Button(v){length=v}}}
+   label:{Label(length,systemImage:"clock")}.buttonStyle(.bordered)
+ }
+ private var sortMenu:some View {
+  Menu {ForEach(sorts,id:\.self){v in Button(v){sort=v}}}
+   label:{Label(sort,systemImage:"arrow.up.arrow.down")}.buttonStyle(.bordered)
+ }
+ private var discovery:some View {
+  VStack(alignment:.leading,spacing:12) {
+   Text("Explore by training focus").font(.title2.bold())
+   LazyVGrid(columns:[GridItem(.adaptive(minimum:145),spacing:10)],spacing:10) {
+    ForEach(CatalogueStyle.categories,id:\.self){name in
+     Button{category=name}label:{CatalogueCategoryTile(name:name,count:CyclingCatalogue.all.filter{$0.category==name}.count)}
+      .buttonStyle(.plain)
+    }
+   }
+   Text("Focus on your physiology").font(.title2.bold())
+   ScrollView(.horizontal,showsIndicators:false) {
+    HStack(spacing:10) {
+     ForEach(CyclingCatalogue.all.filter{["lt1-2-10","lt1-3-15","durability-lt1-60","endurance-120","cx-laps-3"].contains($0.id)}){t in
+      let entry=LibraryEntry(template:t)
+      WorkoutCatalogueCard(entry:entry,profile:profile,indoor:indoor,favourite:favourites.contains(entry.id),onOpen:{selected=entry},onFavourite:{toggle(entry.id)},onDelete:nil)
+       .frame(width:240)
+     }
+    }.padding(.bottom,4)
+   }
+   Text("Choose a session appropriate to your current recovery and training history. These are options, not a prescribed week.").font(.caption).foregroundStyle(.secondary)
+  }
+ }
+ private var resultList:some View {
+  VStack(alignment:.leading,spacing:10) {
+   Text("\(filtered.count) workouts").font(.title2.bold())
+   if filtered.isEmpty {Text("No matching workouts. Try clearing filters or save a workout from the builder.").foregroundStyle(.secondary).padding(.vertical,20)}
+   LazyVGrid(columns:[GridItem(.adaptive(minimum:220),spacing:12)],spacing:12) {
+    ForEach(filtered) {entry in
+     WorkoutCatalogueCard(entry:entry,profile:profile,indoor:indoor,favourite:favourites.contains(entry.id),onOpen:{selected=entry},onFavourite:{toggle(entry.id)},onDelete:deleteAction(for:entry))
+    }
+   }
+  }
+ }
+ private func deleteAction(for entry:LibraryEntry)->(()->Void)? {
+  guard let ride=entry.custom else{return nil}
+  return {confirmingDelete=ride}
+ }
+ private func toggle(_ id:String) {
+  if favourites.contains(id){favourites.removeAll{$0==id}}else{favourites.append(id)}
+ }
+ private func presentPending() {if let ride=pending {pending=nil;onSchedule(ride)}}
+}
+private struct CatalogueCategoryTile:View {
+ let name:String
+ let count:Int
+ var body:some View {
+  VStack(alignment:.leading,spacing:6) {
+   Image(systemName:CatalogueStyle.icon(name)).font(.title2.bold())
+   Text(name).font(.headline).lineLimit(2).fixedSize(horizontal:false,vertical:true)
+   Text("\(count) sessions").font(.caption).foregroundStyle(.white.opacity(0.85))
+  }.foregroundStyle(.white)
+   .frame(maxWidth:.infinity,minHeight:89,alignment:.leading)
+   .padding(12)
+   .background(CatalogueStyle.color(name).gradient,in:RoundedRectangle(cornerRadius:13))
+   .accessibilityElement(children:.combine)
+ }
+}
+private struct WorkoutCatalogueCard:View {
+ let entry:LibraryEntry
+ let profile:CatalogAthlete
+ let indoor:Bool
+ let favourite:Bool
+ let onOpen:()->Void
+ let onFavourite:()->Void
+ let onDelete:(()->Void)?
+ private var isIndoor:Bool {entry.template != nil ? indoor && entry.template?.activity != "Cyclocross":entry.custom?.kind=="Indoor cycling"}
+ private var ride:Ride {entry.ride(profile:profile,indoor:indoor,date:Date())}
+ private var stats:String {
+  let tss=ride.plannedStress
+  let z=entry.template.map{profile.zone($0.primary,indoor:isIndoor)}
+  let zone=z.map{"Z\($0) · "} ?? ""
+  return zone+durationText(entry.minutes)+String(format:" · %.0f TSS",tss)
+ }
+ var body:some View {
+  VStack(alignment:.leading,spacing:8) {
+   Button(action:onOpen) {
+    VStack(alignment:.leading,spacing:7) {
+     HStack {
+      Image(systemName:CatalogueStyle.icon(entry.category)).foregroundStyle(CatalogueStyle.color(entry.category))
+      Text(entry.category).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+      Spacer(minLength:0)
+      if entry.template?.advanced==true {Text("Advanced").font(.caption2).foregroundStyle(.secondary)}
+     }
+     Text(entry.name).font(.headline).lineLimit(2).frame(minHeight:40,alignment:.topLeading)
+     WorkoutBars(steps:ride.steps,lt1:profile.lt1,lt2:profile.lt2,reduction:profile.offset(isIndoor)).frame(height:46)
+     Text(stats).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+   }.buttonStyle(.plain)
+   HStack {
+    Button(action:onFavourite){Image(systemName:favourite ? "heart.fill":"heart").foregroundStyle(favourite ? Color.pink:Color.secondary).font(.title3)}
+     .buttonStyle(.plain).accessibilityLabel(favourite ? "Remove favourite":"Add favourite")
+    Spacer()
+    if let onDelete=onDelete {Button(role:.destructive,action:onDelete){Image(systemName:"trash")}.buttonStyle(.plain).accessibilityLabel("Delete saved workout")}
+    Button(action:onOpen){Label("View",systemImage:"arrow.right").font(.caption.bold())}.buttonStyle(.bordered)
+   }
+  }.padding(12).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:14))
+   .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(Color.primary.opacity(0.07),lineWidth:1))
+ }
+}
+private struct WorkoutCatalogueDetail:View {
+ let entry:LibraryEntry
+ let profile:CatalogAthlete
+ let date:Date
+ @State private var indoor:Bool
+ @State private var favourite:Bool
+ let onFavourite:()->Void
+ let onSchedule:(Ride)->Void
+ @Environment(\.dismiss) private var dismiss
+ init(entry:LibraryEntry,profile:CatalogAthlete,date:Date,initialIndoor:Bool,isFavourite:Bool,onFavourite:@escaping ()->Void,onSchedule:@escaping (Ride)->Void) {
+  self.entry=entry;self.profile=profile;self.date=date;_indoor=State(initialValue:initialIndoor);_favourite=State(initialValue:isFavourite);self.onFavourite=onFavourite;self.onSchedule=onSchedule
+ }
+ private var ride:Ride {entry.ride(profile:profile,indoor:indoor,date:date)}
+ private var isIndoor:Bool {ride.kind=="Indoor cycling"}
+ var body:some View {
+  NavigationStack {
+   ScrollView {
+    VStack(alignment:.leading,spacing:18) {
+     detailHeader
+     if let t=entry.template {evidenceSection(t)}
+     intervalsSection
+    }.padding(18)
+   }
+   .navigationTitle("Workout")
+   .toolbar {
+    ToolbarItem(placement:.cancellationAction){Button("Close"){dismiss()}}
+    ToolbarItem(placement:.confirmationAction){Button{favourite.toggle();onFavourite()}label:{Image(systemName:favourite ? "heart.fill":"heart")}.accessibilityLabel("Toggle favourite")}
+   }
+   .safeAreaInset(edge:.bottom) {
+    Button{onSchedule(ride)}label:{Label("Edit & schedule",systemImage:"calendar.badge.plus").frame(maxWidth:.infinity).padding(5)}
+     .buttonStyle(.borderedProminent).padding(12).background(.regularMaterial)
+   }
+  }
+ }
+ private var detailHeader:some View {
+  VStack(alignment:.leading,spacing:10) {
+   Text(entry.name).font(.largeTitle.bold())
+   Text(entry.category+" · "+ride.kind).font(.subheadline).foregroundStyle(.secondary)
+   if entry.template != nil && entry.template?.activity != "Cyclocross" {Toggle("Indoor power targets",isOn:$indoor)}
+   Text(durationText(ride.minutes)+String(format:" · %.0f estimated TSS",ride.plannedStress)).font(.title3.bold().monospacedDigit())
+   if let t=entry.template {Text(primaryTargetText(t)).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)}
+   WorkoutBars(steps:ride.steps,lt1:profile.lt1,lt2:profile.lt2,reduction:profile.offset(isIndoor)).frame(height:100)
+    .padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
+   Text(entry.template?.detail ?? (ride.notes.isEmpty ? "Your saved workout":ride.notes)).font(.body)
+   if entry.template?.advanced==true {Label("Advanced session · choose only when recovered and accustomed to the workload.",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.secondary)}
+   Text("Targets follow your current physiology settings. The existing workout builder lets you edit the date, intervals, and watts before saving.").font(.caption).foregroundStyle(.secondary)
+  }
+ }
+ private func primaryTargetText(_ t:CatalogWorkout)->String {
+  let primaryWatts=profile.watts(t.primary,indoor:isIndoor)
+  let zone=profile.zone(t.primary,indoor:isIndoor)
+  return "Main work target: Z\(zone) · "+String(format:"%.0f W",primaryWatts)
+ }
+ private func evidenceSection(_ t:CatalogWorkout)->some View {
+  let source=CatalogueEvidence.info(t.source)
+  return VStack(alignment:.leading,spacing:5) {
+   Text("Why this workout").font(.headline)
+   Text(source.detail).font(.subheadline)
+   if let raw=source.url,let url=URL(string:raw){Link(source.label,destination:url).font(.caption)}
+   else{Text(source.label).font(.caption).foregroundStyle(.secondary)}
+  }
+ }
+ private var intervalsSection:some View {
+  let r=ride
+  let ref=profile.reference(isIndoor)
+  return VStack(alignment:.leading,spacing:6) {
+   Text("Intervals").font(.title2.bold())
+   ForEach(Array(r.steps.enumerated()),id:\.offset){item in
+    HStack {
+     Text("\(item.offset+1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width:28,alignment:.leading)
+     Text(intervalTime(item.element.minutes)).font(.subheadline)
+     Spacer()
+     Text(String(format:"%.0f W",item.element.percent*ref/100)).font(.subheadline.monospacedDigit().bold())
+    }.padding(.vertical,4)
+    Divider()
+   }
+  }
+ }
+ private func intervalTime(_ minutes:Double)->String {
+  let seconds=Int(max(0,minutes*60).rounded())
+  return seconds<60 ? "\(seconds)s":"\(seconds/60)m"+(seconds%60==0 ? "":" \(seconds%60)s")
+ }
+}
+private struct CatalogueSourcesView:View {
+ @Environment(\.dismiss) private var dismiss
+ private let sources:[(String,String)]=[
+  ("Top-five Tour de France preparation (case study)","https://pubmed.ncbi.nlm.nih.gov/37709277/"),
+  ("Top-five Giro d’Italia preparation (case study)","https://doi.org/10.1111/sms.14201"),
+  ("WorldTour season periodisation","https://pubmed.ncbi.nlm.nih.gov/41126460/"),
+  ("Seiler et al. — aerobic intervals","https://pubmed.ncbi.nlm.nih.gov/21812820/"),
+  ("Rønnestad et al. — short intervals in elite cyclists","https://pubmed.ncbi.nlm.nih.gov/31977120/"),
+  ("Sprint training in elite cyclists","https://pubmed.ncbi.nlm.nih.gov/33041839/"),
+  ("Professional road sprint demands","https://pubmed.ncbi.nlm.nih.gov/26252551/"),
+  ("Low cadence systematic review","https://pubmed.ncbi.nlm.nih.gov/28095074/"),
+  ("Durability in professional cyclists","https://pubmed.ncbi.nlm.nih.gov/33731651/"),
+  ("Prior exercise intensity and durability","https://pubmed.ncbi.nlm.nih.gov/38604818/"),
+  ("Time-trial pacing research","https://pubmed.ncbi.nlm.nih.gov/21165802/"),
+  ("Cyclocross physiological demands","https://doi.org/10.17140/SEMOJ-3-152"),
+  ("International XCO mountain-bike race power","https://pubmed.ncbi.nlm.nih.gov/29688109/"),
+  ("Elite track pacing","https://pubmed.ncbi.nlm.nih.gov/19567923/")
+ ]
+ var body:some View {
+  NavigationStack {
+   List {
+    Section("About the catalogue") {
+     Text("Published professional training observations favour substantial low-intensity volume, with individualised higher-intensity work. CyclePlan uses that principle and published interval research as inspiration; these are original editable alternatives, not downloaded pro files or exact prescriptions.")
+     Text("Zone filters refer to the template’s primary work target using CyclePlan’s six power-zone boundaries, not the highest momentary power. VO₂ and MAP efforts can span Z5 and Z6 depending on your profile. Training focus is separate from zone time.")
+     Text("Choose durations and intensity that fit your training history and recovery. Avoid maximal efforts in fixed ERG; cadence and technique cues are notes for you, not automatic trainer commands.")
+    }
+    Section("Research bibliography"){ForEach(sources.indices,id:\.self){i in if let url=URL(string:sources[i].1){Link(sources[i].0,destination:url)}}}
+   }.navigationTitle("Workout evidence").toolbar{Button("Done"){dismiss()}}
+  }
+ }
+}
+
+private enum CyclingCatalogue {
+ static let all:[CatalogWorkout] = build()
+ private static func build()->[CatalogWorkout] {
+  var all:[CatalogWorkout]=[]
+  all.append(contentsOf: batch0())
+  all.append(contentsOf: batch1())
+  all.append(contentsOf: batch2())
+  all.append(contentsOf: batch3())
+  all.append(contentsOf: batch4())
+  all.append(contentsOf: batch5())
+  all.append(contentsOf: batch6())
+  all.append(contentsOf: batch7())
+  all.append(contentsOf: batch8())
+  all.append(contentsOf: batch9())
+  all.append(contentsOf: batch10())
+  all.append(contentsOf: batch11())
+  all.append(contentsOf: batch12())
+  all.append(contentsOf: batch13())
+  all.append(contentsOf: batch14())
+  all.append(contentsOf: batch15())
+  all.append(contentsOf: batch16())
+  all.append(contentsOf: batch17())
+  all.append(contentsOf: batch18())
+  all.append(contentsOf: batch19())
+  all.append(contentsOf: batch20())
+  all.append(contentsOf: batch21())
+  return all
+ }
+ private static func batch0()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"recovery-20",name:"Easy spin · 20 min",category:"Recovery",focus:"Recovery",detail:"Comfortable spinning; keep the effort light and finish feeling fresh.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;4.00000000/lt1/0.640000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.640000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"recovery-30",name:"Easy spin · 30 min",category:"Recovery",focus:"Recovery",detail:"Comfortable spinning; keep the effort light and finish feeling fresh.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;14.00000000/lt1/0.640000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.640000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"recovery-40",name:"Easy spin · 40 min",category:"Recovery",focus:"Recovery",detail:"Comfortable spinning; keep the effort light and finish feeling fresh.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;24.00000000/lt1/0.640000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.640000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"recovery-45",name:"Easy spin · 45 min",category:"Recovery",focus:"Recovery",detail:"Comfortable spinning; keep the effort light and finish feeling fresh.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;29.00000000/lt1/0.640000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.640000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"recovery-60",name:"Easy spin · 60 min",category:"Recovery",focus:"Recovery",detail:"Comfortable spinning; keep the effort light and finish feeling fresh.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;44.00000000/lt1/0.640000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.640000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"recovery-75",name:"Easy spin · 75 min",category:"Recovery",focus:"Recovery",detail:"Comfortable spinning; keep the effort light and finish feeling fresh.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;59.00000000/lt1/0.640000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.640000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-45",name:"Aerobic base · 45 min",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;29.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-60",name:"Aerobic base · 1h 00m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;44.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false)
+ ]
+ }
+ private static func batch1()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"endurance-75",name:"Aerobic base · 1h 15m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;59.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-90",name:"Aerobic base · 1h 30m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;74.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-105",name:"Aerobic base · 1h 45m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;89.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-120",name:"Aerobic base · 2h 00m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;104.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-150",name:"Aerobic base · 2h 30m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;134.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-180",name:"Aerobic base · 3h 00m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;164.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-210",name:"Aerobic base · 3h 30m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;194.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"endurance-240",name:"Aerobic base · 4h 00m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;224.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch2()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"endurance-270",name:"Aerobic base · 4h 30m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;254.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"endurance-300",name:"Aerobic base · 5h 00m",category:"Endurance",focus:"Endurance",detail:"Continuous conversational riding below LT1; select only a duration you have built up to.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;284.00000000/lt1/0.870000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.870000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"endurance-upper-60",name:"Upper endurance · 60 min",category:"Endurance",focus:"Endurance",detail:"Controlled endurance near but below LT1. Ease off if effort or HR rises disproportionately.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;44.00000000/lt1/0.960000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.960000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-upper-90",name:"Upper endurance · 90 min",category:"Endurance",focus:"Endurance",detail:"Controlled endurance near but below LT1. Ease off if effort or HR rises disproportionately.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;74.00000000/lt1/0.960000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.960000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-upper-120",name:"Upper endurance · 120 min",category:"Endurance",focus:"Endurance",detail:"Controlled endurance near but below LT1. Ease off if effort or HR rises disproportionately.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;104.00000000/lt1/0.960000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.960000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-upper-150",name:"Upper endurance · 150 min",category:"Endurance",focus:"Endurance",detail:"Controlled endurance near but below LT1. Ease off if effort or HR rises disproportionately.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;134.00000000/lt1/0.960000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.960000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"endurance-upper-180",name:"Upper endurance · 180 min",category:"Endurance",focus:"Endurance",detail:"Controlled endurance near but below LT1. Ease off if effort or HR rises disproportionately.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;164.00000000/lt1/0.960000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.960000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"endurance-upper-240",name:"Upper endurance · 240 min",category:"Endurance",focus:"Endurance",detail:"Controlled endurance near but below LT1. Ease off if effort or HR rises disproportionately.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;224.00000000/lt1/0.960000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.960000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch3()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"lt1-2-10",name:"LT1 · 2 × 10 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;10.00000000/lt1/1.000000;10.00000000/lt1/0.550000;10.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"lt1-3-10",name:"LT1 · 3 × 10 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;10.00000000/lt1/1.000000;10.00000000/lt1/0.550000;10.00000000/lt1/1.000000;10.00000000/lt1/0.550000;10.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"lt1-3-15",name:"LT1 · 3 × 15 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;15.00000000/lt1/1.000000;10.00000000/lt1/0.550000;15.00000000/lt1/1.000000;10.00000000/lt1/0.550000;15.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"lt1-2-20",name:"LT1 · 2 × 20 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;20.00000000/lt1/1.000000;8.00000000/lt1/0.550000;20.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"lt1-3-20",name:"LT1 · 3 × 20 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;20.00000000/lt1/1.000000;8.00000000/lt1/0.550000;20.00000000/lt1/1.000000;8.00000000/lt1/0.550000;20.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"lt1-2-30",name:"LT1 · 2 × 30 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;30.00000000/lt1/1.000000;10.00000000/lt1/0.550000;30.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"lt1-1-40",name:"LT1 · 1 × 40 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;40.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"lt1-1-60",name:"LT1 · 1 × 60 min",category:"LT1",focus:"Endurance",detail:"Long, controlled first-threshold blocks. Use your LT1 HR as a cross-check rather than chasing watts.",source:"lab",encoded:"12.00000000/lt1/0.650000;60.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch4()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"tempo-low-2-12",name:"Low tempo · 2 × 12 min",category:"Tempo",focus:"Low tempo",detail:"Sustained work between your thresholds; keep the effort repeatable.",source:"intervals",encoded:"12.00000000/lt1/0.650000;12.00000000/gap/0.230000;5.00000000/lt1/0.550000;12.00000000/gap/0.230000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.230000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"tempo-low-3-12",name:"Low tempo · 3 × 12 min",category:"Tempo",focus:"Low tempo",detail:"Sustained work between your thresholds; keep the effort repeatable.",source:"intervals",encoded:"12.00000000/lt1/0.650000;12.00000000/gap/0.230000;5.00000000/lt1/0.550000;12.00000000/gap/0.230000;5.00000000/lt1/0.550000;12.00000000/gap/0.230000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.230000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"tempo-low-2-20",name:"Low tempo · 2 × 20 min",category:"Tempo",focus:"Low tempo",detail:"Sustained work between your thresholds; keep the effort repeatable.",source:"intervals",encoded:"12.00000000/lt1/0.650000;20.00000000/gap/0.230000;6.00000000/lt1/0.550000;20.00000000/gap/0.230000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.230000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"tempo-low-3-20",name:"Low tempo · 3 × 20 min",category:"Tempo",focus:"Low tempo",detail:"Sustained work between your thresholds; keep the effort repeatable.",source:"intervals",encoded:"12.00000000/lt1/0.650000;20.00000000/gap/0.230000;6.00000000/lt1/0.550000;20.00000000/gap/0.230000;6.00000000/lt1/0.550000;20.00000000/gap/0.230000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.230000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tempo-low-2-30",name:"Low tempo · 2 × 30 min",category:"Tempo",focus:"Low tempo",detail:"Sustained work between your thresholds; keep the effort repeatable.",source:"intervals",encoded:"12.00000000/lt1/0.650000;30.00000000/gap/0.230000;8.00000000/lt1/0.550000;30.00000000/gap/0.230000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.230000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tempo-low-1-45",name:"Low tempo · 1 × 45 min",category:"Tempo",focus:"Low tempo",detail:"Sustained work between your thresholds; keep the effort repeatable.",source:"intervals",encoded:"12.00000000/lt1/0.650000;45.00000000/gap/0.230000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.230000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"tempo-low-1-60",name:"Low tempo · 1 × 60 min",category:"Tempo",focus:"Low tempo",detail:"Sustained work between your thresholds; keep the effort repeatable.",source:"intervals",encoded:"12.00000000/lt1/0.650000;60.00000000/gap/0.230000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.230000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tempo-high-3-8",name:"High tempo · 3 × 8 min",category:"Tempo",focus:"High tempo",detail:"Build sustained pressure above LT1 without reaching LT2.",source:"intervals",encoded:"12.00000000/lt1/0.650000;8.00000000/gap/0.550000;4.00000000/lt1/0.550000;8.00000000/gap/0.550000;4.00000000/lt1/0.550000;8.00000000/gap/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.550000),activity:"Cycling",advanced:false)
+ ]
+ }
+ private static func batch5()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"tempo-high-3-12",name:"High tempo · 3 × 12 min",category:"Tempo",focus:"High tempo",detail:"Build sustained pressure above LT1 without reaching LT2.",source:"intervals",encoded:"12.00000000/lt1/0.650000;12.00000000/gap/0.550000;5.00000000/lt1/0.550000;12.00000000/gap/0.550000;5.00000000/lt1/0.550000;12.00000000/gap/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.550000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"tempo-high-2-15",name:"High tempo · 2 × 15 min",category:"Tempo",focus:"High tempo",detail:"Build sustained pressure above LT1 without reaching LT2.",source:"intervals",encoded:"12.00000000/lt1/0.650000;15.00000000/gap/0.550000;5.00000000/lt1/0.550000;15.00000000/gap/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.550000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"tempo-high-2-20",name:"High tempo · 2 × 20 min",category:"Tempo",focus:"High tempo",detail:"Build sustained pressure above LT1 without reaching LT2.",source:"intervals",encoded:"12.00000000/lt1/0.650000;20.00000000/gap/0.550000;6.00000000/lt1/0.550000;20.00000000/gap/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.550000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tempo-high-3-15",name:"High tempo · 3 × 15 min",category:"Tempo",focus:"High tempo",detail:"Build sustained pressure above LT1 without reaching LT2.",source:"intervals",encoded:"12.00000000/lt1/0.650000;15.00000000/gap/0.550000;5.00000000/lt1/0.550000;15.00000000/gap/0.550000;5.00000000/lt1/0.550000;15.00000000/gap/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.550000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tempo-high-1-40",name:"High tempo · 1 × 40 min",category:"Tempo",focus:"High tempo",detail:"Build sustained pressure above LT1 without reaching LT2.",source:"intervals",encoded:"12.00000000/lt1/0.650000;40.00000000/gap/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.550000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"threshold-3-8",name:"LT2 · 3 × 8 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;8.00000000/gap/0.940000;4.00000000/lt1/0.550000;8.00000000/gap/0.940000;4.00000000/lt1/0.550000;8.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"threshold-4-8",name:"LT2 · 4 × 8 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;8.00000000/gap/0.940000;4.00000000/lt1/0.550000;8.00000000/gap/0.940000;4.00000000/lt1/0.550000;8.00000000/gap/0.940000;4.00000000/lt1/0.550000;8.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"threshold-4-10",name:"LT2 · 4 × 10 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;10.00000000/gap/0.940000;5.00000000/lt1/0.550000;10.00000000/gap/0.940000;5.00000000/lt1/0.550000;10.00000000/gap/0.940000;5.00000000/lt1/0.550000;10.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch6()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"threshold-2-12",name:"LT2 · 2 × 12 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;12.00000000/gap/0.940000;5.00000000/lt1/0.550000;12.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"threshold-3-12",name:"LT2 · 3 × 12 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;12.00000000/gap/0.940000;5.00000000/lt1/0.550000;12.00000000/gap/0.940000;5.00000000/lt1/0.550000;12.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"threshold-2-15",name:"LT2 · 2 × 15 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;15.00000000/gap/0.940000;6.00000000/lt1/0.550000;15.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"threshold-2-20",name:"LT2 · 2 × 20 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;20.00000000/gap/0.940000;8.00000000/lt1/0.550000;20.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"threshold-1-25",name:"LT2 · 1 × 25 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;25.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"threshold-1-35",name:"LT2 · 1 × 35 min",category:"LT2 & threshold",focus:"Threshold",detail:"Controlled work just below LT2, not a maximal test. Adjust to maintain repeatable form.",source:"lab",encoded:"12.00000000/lt1/0.650000;35.00000000/gap/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.940000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sweetspot-3-10",name:"Sub-threshold · 3 × 10 min",category:"LT2 & threshold",focus:"Threshold",detail:"Sustained sub-threshold work. Stop short of a maximal effort.",source:"intervals",encoded:"12.00000000/lt1/0.650000;10.00000000/gap/0.780000;5.00000000/lt1/0.550000;10.00000000/gap/0.780000;5.00000000/lt1/0.550000;10.00000000/gap/0.780000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.780000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"sweetspot-4-10",name:"Sub-threshold · 4 × 10 min",category:"LT2 & threshold",focus:"Threshold",detail:"Sustained sub-threshold work. Stop short of a maximal effort.",source:"intervals",encoded:"12.00000000/lt1/0.650000;10.00000000/gap/0.780000;5.00000000/lt1/0.550000;10.00000000/gap/0.780000;5.00000000/lt1/0.550000;10.00000000/gap/0.780000;5.00000000/lt1/0.550000;10.00000000/gap/0.780000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.780000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch7()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"sweetspot-3-15",name:"Sub-threshold · 3 × 15 min",category:"LT2 & threshold",focus:"Threshold",detail:"Sustained sub-threshold work. Stop short of a maximal effort.",source:"intervals",encoded:"12.00000000/lt1/0.650000;15.00000000/gap/0.780000;6.00000000/lt1/0.550000;15.00000000/gap/0.780000;6.00000000/lt1/0.550000;15.00000000/gap/0.780000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.780000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sweetspot-2-20",name:"Sub-threshold · 2 × 20 min",category:"LT2 & threshold",focus:"Threshold",detail:"Sustained sub-threshold work. Stop short of a maximal effort.",source:"intervals",encoded:"12.00000000/lt1/0.650000;20.00000000/gap/0.780000;6.00000000/lt1/0.550000;20.00000000/gap/0.780000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.780000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sweetspot-2-25",name:"Sub-threshold · 2 × 25 min",category:"LT2 & threshold",focus:"Threshold",detail:"Sustained sub-threshold work. Stop short of a maximal effort.",source:"intervals",encoded:"12.00000000/lt1/0.650000;25.00000000/gap/0.780000;8.00000000/lt1/0.550000;25.00000000/gap/0.780000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.780000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"overunder-2-3",name:"Over-under · 2 × 9 min",category:"Over-unders",focus:"Threshold",detail:"Alternate controlled pressure below LT2 with short surges above it; not an all-out session.",source:"original",encoded:"15.00000000/lt1/0.650000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.070000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"overunder-3-3",name:"Over-under · 3 × 9 min",category:"Over-unders",focus:"Threshold",detail:"Alternate controlled pressure below LT2 with short surges above it; not an all-out session.",source:"original",encoded:"15.00000000/lt1/0.650000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.070000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"overunder-3-4",name:"Over-under · 3 × 12 min",category:"Over-unders",focus:"Threshold",detail:"Alternate controlled pressure below LT2 with short surges above it; not an all-out session.",source:"original",encoded:"15.00000000/lt1/0.650000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.070000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"overunder-4-3",name:"Over-under · 4 × 9 min",category:"Over-unders",focus:"Threshold",detail:"Alternate controlled pressure below LT2 with short surges above it; not an all-out session.",source:"original",encoded:"15.00000000/lt1/0.650000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.070000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"overunder-2-5",name:"Over-under · 2 × 15 min",category:"Over-unders",focus:"Threshold",detail:"Alternate controlled pressure below LT2 with short surges above it; not an all-out session.",source:"original",encoded:"15.00000000/lt1/0.650000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;6.00000000/lt1/0.550000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;2.00000000/gap/0.750000;1.00000000/lt2/1.070000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.070000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch8()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"vo2-4-2",name:"Aerobic power · 4 × 2 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.920000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"vo2-5-2",name:"Aerobic power · 5 × 2 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.920000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"vo2-6-2",name:"Aerobic power · 6 × 2 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;3.00000000/lt1/0.550000;2.00000000/map/0.920000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.920000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"vo2-4-3",name:"Aerobic power · 4 × 3 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;3.00000000/map/0.920000;3.00000000/lt1/0.550000;3.00000000/map/0.920000;3.00000000/lt1/0.550000;3.00000000/map/0.920000;3.00000000/lt1/0.550000;3.00000000/map/0.920000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.920000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"vo2-5-3",name:"Aerobic power · 5 × 3 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;3.00000000/map/0.920000;3.00000000/lt1/0.550000;3.00000000/map/0.920000;3.00000000/lt1/0.550000;3.00000000/map/0.920000;3.00000000/lt1/0.550000;3.00000000/map/0.920000;3.00000000/lt1/0.550000;3.00000000/map/0.920000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.920000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"vo2-4-4",name:"Aerobic power · 4 × 4 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;4.00000000/map/0.870000;4.00000000/lt1/0.550000;4.00000000/map/0.870000;4.00000000/lt1/0.550000;4.00000000/map/0.870000;4.00000000/lt1/0.550000;4.00000000/map/0.870000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.870000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"vo2-5-4",name:"Aerobic power · 5 × 4 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;4.00000000/map/0.870000;4.00000000/lt1/0.550000;4.00000000/map/0.870000;4.00000000/lt1/0.550000;4.00000000/map/0.870000;4.00000000/lt1/0.550000;4.00000000/map/0.870000;4.00000000/lt1/0.550000;4.00000000/map/0.870000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.870000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"vo2-4-5",name:"Aerobic power · 4 × 5 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;5.00000000/map/0.870000;4.00000000/lt1/0.550000;5.00000000/map/0.870000;4.00000000/lt1/0.550000;5.00000000/map/0.870000;4.00000000/lt1/0.550000;5.00000000/map/0.870000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.870000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch9()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"vo2-3-6",name:"Aerobic power · 3 × 6 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Hard repeatable aerobic intervals; start conservatively and adjust the target if needed.",source:"intervals",encoded:"12.00000000/lt1/0.650000;6.00000000/map/0.870000;4.00000000/lt1/0.550000;6.00000000/map/0.870000;4.00000000/lt1/0.550000;6.00000000/map/0.870000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.870000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"micro-2-8-30-15",name:"30/15s microbursts · 2 × 8",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;4.00000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"micro-3-8-30-15",name:"30/15s microbursts · 3 × 8",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;4.00000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;4.00000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"micro-3-10-30-15",name:"30/15s microbursts · 3 × 10",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;4.00000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;4.00000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"micro-3-13-30-15",name:"30/15s microbursts · 3 × 13",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;4.00000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;4.00000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;0.50000000/map/1.000000;0.25000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"micro-2-10-40-20",name:"40/20s microbursts · 2 × 10",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;4.00000000/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"micro-3-10-40-20",name:"40/20s microbursts · 3 × 10",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;4.00000000/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;4.00000000/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;0.66666667/map/1.000000;0.33333333/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"micro-2-10-20-20",name:"20/20s microbursts · 2 × 10",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;4.00000000/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;0.33333333/map/1.000000;0.33333333/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch10()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"micro-3-10-20-40",name:"20/40s microbursts · 3 × 10",category:"VO₂ & MAP",focus:"VO2 max",detail:"Short work/recovery intervals informed by research, with adjustable power rather than the trial's effort-matched prescription.",source:"short",encoded:"15.00000000/lt1/0.700000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;4.00000000/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;4.00000000/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;0.33333333/map/1.000000;0.66666667/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-5-30",name:"Anaerobic · 5 × 30s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.50000000/map/1.120000;3.00000000/lt1/0.550000;0.50000000/map/1.120000;3.00000000/lt1/0.550000;0.50000000/map/1.120000;3.00000000/lt1/0.550000;0.50000000/map/1.120000;3.00000000/lt1/0.550000;0.50000000/map/1.120000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.120000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-6-30",name:"Anaerobic · 6 × 30s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.120000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-8-30",name:"Anaerobic · 8 × 30s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;4.00000000/lt1/0.550000;0.50000000/map/1.120000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.120000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-4-45",name:"Anaerobic · 4 × 45s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.120000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-6-45",name:"Anaerobic · 6 × 45s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;4.00000000/lt1/0.550000;0.75000000/map/1.120000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.120000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-4-60",name:"Anaerobic · 4 × 60s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;1.00000000/map/1.120000;5.00000000/lt1/0.550000;1.00000000/map/1.120000;5.00000000/lt1/0.550000;1.00000000/map/1.120000;5.00000000/lt1/0.550000;1.00000000/map/1.120000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.120000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-5-60",name:"Anaerobic · 5 × 60s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;1.00000000/map/1.120000;5.00000000/lt1/0.550000;1.00000000/map/1.120000;5.00000000/lt1/0.550000;1.00000000/map/1.120000;5.00000000/lt1/0.550000;1.00000000/map/1.120000;5.00000000/lt1/0.550000;1.00000000/map/1.120000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.120000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch11()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"anaerobic-3-90",name:"Anaerobic · 3 × 90s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;1.50000000/map/1.030000;6.00000000/lt1/0.550000;1.50000000/map/1.030000;6.00000000/lt1/0.550000;1.50000000/map/1.030000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.030000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-4-90",name:"Anaerobic · 4 × 90s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;1.50000000/map/1.030000;6.00000000/lt1/0.550000;1.50000000/map/1.030000;6.00000000/lt1/0.550000;1.50000000/map/1.030000;6.00000000/lt1/0.550000;1.50000000/map/1.030000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.030000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"anaerobic-3-120",name:"Anaerobic · 3 × 120s",category:"Anaerobic",focus:"Anaerobic",detail:"High-intensity repeatable efforts with generous recovery. Power is a controlled starting point, not a maximal prescription.",source:"sprints",encoded:"12.00000000/lt1/0.650000;2.00000000/map/1.030000;7.00000000/lt1/0.550000;2.00000000/map/1.030000;7.00000000/lt1/0.550000;2.00000000/map/1.030000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.030000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sprint-4-8",name:"Acceleration practice · 4 × 8s",category:"Sprints",focus:"Anaerobic",detail:"Use resistance/free-ride mode for accelerations, not fixed ERG. Pick a safe location; the watts shown are an editable controlled placeholder, not maximal sprint power.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.350000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sprint-6-8",name:"Acceleration practice · 6 × 8s",category:"Sprints",focus:"Anaerobic",detail:"Use resistance/free-ride mode for accelerations, not fixed ERG. Pick a safe location; the watts shown are an editable controlled placeholder, not maximal sprint power.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;4.00000000/lt1/0.550000;0.13333333/map/1.350000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.350000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sprint-6-10",name:"Acceleration practice · 6 × 10s",category:"Sprints",focus:"Anaerobic",detail:"Use resistance/free-ride mode for accelerations, not fixed ERG. Pick a safe location; the watts shown are an editable controlled placeholder, not maximal sprint power.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.16666667/map/1.350000;4.00000000/lt1/0.550000;0.16666667/map/1.350000;4.00000000/lt1/0.550000;0.16666667/map/1.350000;4.00000000/lt1/0.550000;0.16666667/map/1.350000;4.00000000/lt1/0.550000;0.16666667/map/1.350000;4.00000000/lt1/0.550000;0.16666667/map/1.350000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.350000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sprint-8-10",name:"Acceleration practice · 8 × 10s",category:"Sprints",focus:"Anaerobic",detail:"Use resistance/free-ride mode for accelerations, not fixed ERG. Pick a safe location; the watts shown are an editable controlled placeholder, not maximal sprint power.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.16666667/map/1.350000;5.00000000/lt1/0.550000;0.16666667/map/1.350000;5.00000000/lt1/0.550000;0.16666667/map/1.350000;5.00000000/lt1/0.550000;0.16666667/map/1.350000;5.00000000/lt1/0.550000;0.16666667/map/1.350000;5.00000000/lt1/0.550000;0.16666667/map/1.350000;5.00000000/lt1/0.550000;0.16666667/map/1.350000;5.00000000/lt1/0.550000;0.16666667/map/1.350000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.350000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sprint-5-12",name:"Acceleration practice · 5 × 12s",category:"Sprints",focus:"Anaerobic",detail:"Use resistance/free-ride mode for accelerations, not fixed ERG. Pick a safe location; the watts shown are an editable controlled placeholder, not maximal sprint power.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.20000000/map/1.350000;5.00000000/lt1/0.550000;0.20000000/map/1.350000;5.00000000/lt1/0.550000;0.20000000/map/1.350000;5.00000000/lt1/0.550000;0.20000000/map/1.350000;5.00000000/lt1/0.550000;0.20000000/map/1.350000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.350000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch12()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"sprint-6-15",name:"Acceleration practice · 6 × 15s",category:"Sprints",focus:"Anaerobic",detail:"Use resistance/free-ride mode for accelerations, not fixed ERG. Pick a safe location; the watts shown are an editable controlled placeholder, not maximal sprint power.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.25000000/map/1.350000;5.00000000/lt1/0.550000;0.25000000/map/1.350000;5.00000000/lt1/0.550000;0.25000000/map/1.350000;5.00000000/lt1/0.550000;0.25000000/map/1.350000;5.00000000/lt1/0.550000;0.25000000/map/1.350000;5.00000000/lt1/0.550000;0.25000000/map/1.350000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.350000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"sprint-4-20",name:"Acceleration practice · 4 × 20s",category:"Sprints",focus:"Anaerobic",detail:"Use resistance/free-ride mode for accelerations, not fixed ERG. Pick a safe location; the watts shown are an editable controlled placeholder, not maximal sprint power.",source:"sprints",encoded:"12.00000000/lt1/0.650000;0.33333333/map/1.350000;5.00000000/lt1/0.550000;0.33333333/map/1.350000;5.00000000/lt1/0.550000;0.33333333/map/1.350000;5.00000000/lt1/0.550000;0.33333333/map/1.350000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.350000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"torque-4-3",name:"Seated torque · 4 × 3 min",category:"Cadence & skills",focus:"Endurance",detail:"Optional seated lower cadence (around 65–75 rpm) at comfortable torque. Return to normal cadence if uncomfortable. No proven superiority over usual cadence.",source:"cadence",encoded:"12.00000000/lt1/0.650000;3.00000000/lt1/0.900000;3.00000000/lt1/0.550000;3.00000000/lt1/0.900000;3.00000000/lt1/0.550000;3.00000000/lt1/0.900000;3.00000000/lt1/0.550000;3.00000000/lt1/0.900000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.900000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"torque-5-3",name:"Seated torque · 5 × 3 min",category:"Cadence & skills",focus:"Endurance",detail:"Optional seated lower cadence (around 65–75 rpm) at comfortable torque. Return to normal cadence if uncomfortable. No proven superiority over usual cadence.",source:"cadence",encoded:"12.00000000/lt1/0.650000;3.00000000/lt1/0.900000;3.00000000/lt1/0.550000;3.00000000/lt1/0.900000;3.00000000/lt1/0.550000;3.00000000/lt1/0.900000;3.00000000/lt1/0.550000;3.00000000/lt1/0.900000;3.00000000/lt1/0.550000;3.00000000/lt1/0.900000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.900000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"torque-4-5",name:"Seated torque · 4 × 5 min",category:"Cadence & skills",focus:"Endurance",detail:"Optional seated lower cadence (around 65–75 rpm) at comfortable torque. Return to normal cadence if uncomfortable. No proven superiority over usual cadence.",source:"cadence",encoded:"12.00000000/lt1/0.650000;5.00000000/lt1/0.900000;4.00000000/lt1/0.550000;5.00000000/lt1/0.900000;4.00000000/lt1/0.550000;5.00000000/lt1/0.900000;4.00000000/lt1/0.550000;5.00000000/lt1/0.900000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.900000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"torque-5-5",name:"Seated torque · 5 × 5 min",category:"Cadence & skills",focus:"Endurance",detail:"Optional seated lower cadence (around 65–75 rpm) at comfortable torque. Return to normal cadence if uncomfortable. No proven superiority over usual cadence.",source:"cadence",encoded:"12.00000000/lt1/0.650000;5.00000000/lt1/0.900000;4.00000000/lt1/0.550000;5.00000000/lt1/0.900000;4.00000000/lt1/0.550000;5.00000000/lt1/0.900000;4.00000000/lt1/0.550000;5.00000000/lt1/0.900000;4.00000000/lt1/0.550000;5.00000000/lt1/0.900000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.900000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"torque-3-8",name:"Seated torque · 3 × 8 min",category:"Cadence & skills",focus:"Endurance",detail:"Optional seated lower cadence (around 65–75 rpm) at comfortable torque. Return to normal cadence if uncomfortable. No proven superiority over usual cadence.",source:"cadence",encoded:"12.00000000/lt1/0.650000;8.00000000/lt1/0.900000;5.00000000/lt1/0.550000;8.00000000/lt1/0.900000;5.00000000/lt1/0.550000;8.00000000/lt1/0.900000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.900000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"spinup-5-1",name:"Smooth spin-up · 5 × 1 min",category:"Cadence & skills",focus:"Endurance",detail:"Increase cadence gradually without bouncing; keep power easy. Cadence is a manual cue, not an ERG command.",source:"cadence",encoded:"12.00000000/lt1/0.650000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.800000),activity:"Cycling",advanced:false)
+ ]
+ }
+ private static func batch13()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"spinup-6-1",name:"Smooth spin-up · 6 × 1 min",category:"Cadence & skills",focus:"Endurance",detail:"Increase cadence gradually without bouncing; keep power easy. Cadence is a manual cue, not an ERG command.",source:"cadence",encoded:"12.00000000/lt1/0.650000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.800000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"spinup-8-1",name:"Smooth spin-up · 8 × 1 min",category:"Cadence & skills",focus:"Endurance",detail:"Increase cadence gradually without bouncing; keep power easy. Cadence is a manual cue, not an ERG command.",source:"cadence",encoded:"12.00000000/lt1/0.650000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;2.00000000/lt1/0.550000;1.00000000/lt1/0.800000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.800000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"spinup-4-2",name:"Smooth spin-up · 4 × 2 min",category:"Cadence & skills",focus:"Endurance",detail:"Increase cadence gradually without bouncing; keep power easy. Cadence is a manual cue, not an ERG command.",source:"cadence",encoded:"12.00000000/lt1/0.650000;2.00000000/lt1/0.800000;3.00000000/lt1/0.550000;2.00000000/lt1/0.800000;3.00000000/lt1/0.550000;2.00000000/lt1/0.800000;3.00000000/lt1/0.550000;2.00000000/lt1/0.800000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.800000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"spinup-5-2",name:"Smooth spin-up · 5 × 2 min",category:"Cadence & skills",focus:"Endurance",detail:"Increase cadence gradually without bouncing; keep power easy. Cadence is a manual cue, not an ERG command.",source:"cadence",encoded:"12.00000000/lt1/0.650000;2.00000000/lt1/0.800000;3.00000000/lt1/0.550000;2.00000000/lt1/0.800000;3.00000000/lt1/0.550000;2.00000000/lt1/0.800000;3.00000000/lt1/0.550000;2.00000000/lt1/0.800000;3.00000000/lt1/0.550000;2.00000000/lt1/0.800000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.800000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"durability-90",name:"Endurance + late tempo · 90 min",category:"Durability",focus:"Low tempo",detail:"Optional controlled late effort only if accustomed to the duration and recovered. Compare similar rides rather than equating kJ with fatigue.",source:"durability",encoded:"10.00000000/lt1/0.650000;58.00000000/lt1/0.860000;12.00000000/gap/0.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.250000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-120",name:"Endurance + late tempo · 120 min",category:"Durability",focus:"Low tempo",detail:"Optional controlled late effort only if accustomed to the duration and recovered. Compare similar rides rather than equating kJ with fatigue.",source:"durability",encoded:"10.00000000/lt1/0.650000;85.00000000/lt1/0.860000;15.00000000/gap/0.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.250000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-150",name:"Endurance + late tempo · 150 min",category:"Durability",focus:"Low tempo",detail:"Optional controlled late effort only if accustomed to the duration and recovered. Compare similar rides rather than equating kJ with fatigue.",source:"durability",encoded:"10.00000000/lt1/0.650000;110.00000000/lt1/0.860000;20.00000000/gap/0.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.250000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-180",name:"Endurance + late tempo · 180 min",category:"Durability",focus:"Low tempo",detail:"Optional controlled late effort only if accustomed to the duration and recovered. Compare similar rides rather than equating kJ with fatigue.",source:"durability",encoded:"10.00000000/lt1/0.650000;140.00000000/lt1/0.860000;20.00000000/gap/0.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.250000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch14()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"durability-210",name:"Endurance + late tempo · 210 min",category:"Durability",focus:"Low tempo",detail:"Optional controlled late effort only if accustomed to the duration and recovered. Compare similar rides rather than equating kJ with fatigue.",source:"durability",encoded:"10.00000000/lt1/0.650000;165.00000000/lt1/0.860000;25.00000000/gap/0.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.250000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-240",name:"Endurance + late tempo · 240 min",category:"Durability",focus:"Low tempo",detail:"Optional controlled late effort only if accustomed to the duration and recovered. Compare similar rides rather than equating kJ with fatigue.",source:"durability",encoded:"10.00000000/lt1/0.650000;190.00000000/lt1/0.860000;30.00000000/gap/0.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.250000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-lt1-60",name:"Late LT1 · after 60 min",category:"Durability",focus:"Endurance",detail:"Practice steady LT1 after familiar endurance volume, only if recovered. Compare HR and power with fresh efforts.",source:"durability",encoded:"10.00000000/lt1/0.650000;60.00000000/lt1/0.850000;5.00000000/lt1/0.650000;8.00000000/lt1/1.000000;5.00000000/lt1/0.550000;8.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-lt1-90",name:"Late LT1 · after 90 min",category:"Durability",focus:"Endurance",detail:"Practice steady LT1 after familiar endurance volume, only if recovered. Compare HR and power with fresh efforts.",source:"durability",encoded:"10.00000000/lt1/0.650000;90.00000000/lt1/0.850000;5.00000000/lt1/0.650000;10.00000000/lt1/1.000000;5.00000000/lt1/0.550000;10.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-lt1-120",name:"Late LT1 · after 120 min",category:"Durability",focus:"Endurance",detail:"Practice steady LT1 after familiar endurance volume, only if recovered. Compare HR and power with fresh efforts.",source:"durability",encoded:"10.00000000/lt1/0.650000;120.00000000/lt1/0.850000;5.00000000/lt1/0.650000;12.00000000/lt1/1.000000;5.00000000/lt1/0.550000;12.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"durability-lt1-150",name:"Late LT1 · after 150 min",category:"Durability",focus:"Endurance",detail:"Practice steady LT1 after familiar endurance volume, only if recovered. Compare HR and power with fresh efforts.",source:"durability",encoded:"10.00000000/lt1/0.650000;150.00000000/lt1/0.850000;5.00000000/lt1/0.650000;15.00000000/lt1/1.000000;5.00000000/lt1/0.550000;15.00000000/lt1/1.000000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tt-2-10",name:"Time trial pacing · 2 × 10 min",category:"Race preparation",focus:"Threshold",detail:"Practice even power and sustainable aero position on safe roads or trainer; don't force an uncomfortable posture.",source:"pacing",encoded:"12.00000000/lt1/0.650000;10.00000000/gap/0.850000;5.00000000/lt1/0.550000;10.00000000/gap/0.850000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.850000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tt-3-10",name:"Time trial pacing · 3 × 10 min",category:"Race preparation",focus:"Threshold",detail:"Practice even power and sustainable aero position on safe roads or trainer; don't force an uncomfortable posture.",source:"pacing",encoded:"12.00000000/lt1/0.650000;10.00000000/gap/0.850000;5.00000000/lt1/0.550000;10.00000000/gap/0.850000;5.00000000/lt1/0.550000;10.00000000/gap/0.850000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.850000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch15()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"tt-2-15",name:"Time trial pacing · 2 × 15 min",category:"Race preparation",focus:"Threshold",detail:"Practice even power and sustainable aero position on safe roads or trainer; don't force an uncomfortable posture.",source:"pacing",encoded:"12.00000000/lt1/0.650000;15.00000000/gap/0.850000;6.00000000/lt1/0.550000;15.00000000/gap/0.850000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.850000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tt-2-20",name:"Time trial pacing · 2 × 20 min",category:"Race preparation",focus:"Threshold",detail:"Practice even power and sustainable aero position on safe roads or trainer; don't force an uncomfortable posture.",source:"pacing",encoded:"12.00000000/lt1/0.650000;20.00000000/gap/0.850000;8.00000000/lt1/0.550000;20.00000000/gap/0.850000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.850000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"tt-1-30",name:"Time trial pacing · 1 × 30 min",category:"Race preparation",focus:"Threshold",detail:"Practice even power and sustainable aero position on safe roads or trainer; don't force an uncomfortable posture.",source:"pacing",encoded:"12.00000000/lt1/0.650000;30.00000000/gap/0.850000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.850000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"road-surge-3",name:"Rolling road surges · 3 laps",category:"Race preparation",focus:"VO2 max",detail:"Controlled repeatable changes of rhythm, as in rolling road races. Use a safe route or trainer.",source:"sprint-pro",encoded:"15.00000000/lt1/0.700000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"road-surge-4",name:"Rolling road surges · 4 laps",category:"Race preparation",focus:"VO2 max",detail:"Controlled repeatable changes of rhythm, as in rolling road races. Use a safe route or trainer.",source:"sprint-pro",encoded:"15.00000000/lt1/0.700000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"road-surge-5",name:"Rolling road surges · 5 laps",category:"Race preparation",focus:"VO2 max",detail:"Controlled repeatable changes of rhythm, as in rolling road races. Use a safe route or trainer.",source:"sprint-pro",encoded:"15.00000000/lt1/0.700000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"road-surge-6",name:"Rolling road surges · 6 laps",category:"Race preparation",focus:"VO2 max",detail:"Controlled repeatable changes of rhythm, as in rolling road races. Use a safe route or trainer.",source:"sprint-pro",encoded:"15.00000000/lt1/0.700000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;2.00000000/gap/0.400000;0.50000000/map/1.000000;2.50000000/lt1/0.650000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.000000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"cx-laps-3",name:"Cyclocross rhythm · 3 laps",category:"Cyclocross",focus:"VO2 max",detail:"Simulate changing effort; outside, prioritize safe cornering and technique rather than holding target power.",source:"cx",encoded:"12.00000000/lt1/0.650000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.050000),activity:"Cyclocross",advanced:true)
+ ]
+ }
+ private static func batch16()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"cx-laps-4",name:"Cyclocross rhythm · 4 laps",category:"Cyclocross",focus:"VO2 max",detail:"Simulate changing effort; outside, prioritize safe cornering and technique rather than holding target power.",source:"cx",encoded:"12.00000000/lt1/0.650000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.050000),activity:"Cyclocross",advanced:true),
+  CatalogWorkout(id:"cx-laps-5",name:"Cyclocross rhythm · 5 laps",category:"Cyclocross",focus:"VO2 max",detail:"Simulate changing effort; outside, prioritize safe cornering and technique rather than holding target power.",source:"cx",encoded:"12.00000000/lt1/0.650000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.050000),activity:"Cyclocross",advanced:true),
+  CatalogWorkout(id:"cx-laps-6",name:"Cyclocross rhythm · 6 laps",category:"Cyclocross",focus:"VO2 max",detail:"Simulate changing effort; outside, prioritize safe cornering and technique rather than holding target power.",source:"cx",encoded:"12.00000000/lt1/0.650000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;3.00000000/gap/0.500000;0.25000000/map/1.050000;0.75000000/lt1/0.600000;1.00000000/lt2/1.030000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.050000),activity:"Cyclocross",advanced:true),
+  CatalogWorkout(id:"cx-skills-30",name:"Cyclocross skills · 30 min",category:"Cyclocross",focus:"Recovery",detail:"Choose a safe, permitted practice area; rehearse line choice, braking, dismounts and remounts at low speed. Watts are guides only.",source:"original",encoded:"8.00000000/lt1/0.580000;14.00000000/lt1/0.650000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.650000),activity:"Cyclocross",advanced:false),
+  CatalogWorkout(id:"cx-skills-45",name:"Cyclocross skills · 45 min",category:"Cyclocross",focus:"Recovery",detail:"Choose a safe, permitted practice area; rehearse line choice, braking, dismounts and remounts at low speed. Watts are guides only.",source:"original",encoded:"8.00000000/lt1/0.580000;29.00000000/lt1/0.650000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.650000),activity:"Cyclocross",advanced:false),
+  CatalogWorkout(id:"cx-skills-60",name:"Cyclocross skills · 60 min",category:"Cyclocross",focus:"Recovery",detail:"Choose a safe, permitted practice area; rehearse line choice, braking, dismounts and remounts at low speed. Watts are guides only.",source:"original",encoded:"8.00000000/lt1/0.580000;44.00000000/lt1/0.650000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.650000),activity:"Cyclocross",advanced:false),
+  CatalogWorkout(id:"cx-skills-75",name:"Cyclocross skills · 75 min",category:"Cyclocross",focus:"Recovery",detail:"Choose a safe, permitted practice area; rehearse line choice, braking, dismounts and remounts at low speed. Watts are guides only.",source:"original",encoded:"8.00000000/lt1/0.580000;59.00000000/lt1/0.650000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.650000),activity:"Cyclocross",advanced:false),
+  CatalogWorkout(id:"cx-start-3",name:"Cyclocross controlled starts · 3 × 15s",category:"Cyclocross",focus:"Anaerobic",detail:"Practice controlled standing or seated accelerations; use resistance mode, not fixed ERG, on a safe course.",source:"cx",encoded:"12.00000000/lt1/0.650000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.250000),activity:"Cyclocross",advanced:true)
+ ]
+ }
+ private static func batch17()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"cx-start-4",name:"Cyclocross controlled starts · 4 × 15s",category:"Cyclocross",focus:"Anaerobic",detail:"Practice controlled standing or seated accelerations; use resistance mode, not fixed ERG, on a safe course.",source:"cx",encoded:"12.00000000/lt1/0.650000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.250000),activity:"Cyclocross",advanced:true),
+  CatalogWorkout(id:"cx-start-5",name:"Cyclocross controlled starts · 5 × 15s",category:"Cyclocross",focus:"Anaerobic",detail:"Practice controlled standing or seated accelerations; use resistance mode, not fixed ERG, on a safe course.",source:"cx",encoded:"12.00000000/lt1/0.650000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;4.00000000/lt1/0.550000;0.25000000/map/1.250000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.250000),activity:"Cyclocross",advanced:true),
+  CatalogWorkout(id:"openers-30",name:"Race openers · 30 min",category:"Race preparation",focus:"VO2 max",detail:"Short controlled reminders of intensity, not a fitness test. Skip if tired; leave enough recovery before racing.",source:"original",encoded:"8.00000000/lt1/0.650000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;9.00000000/lt1/0.800000;5.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.850000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"openers-45",name:"Race openers · 45 min",category:"Race preparation",focus:"VO2 max",detail:"Short controlled reminders of intensity, not a fitness test. Skip if tired; leave enough recovery before racing.",source:"original",encoded:"8.00000000/lt1/0.650000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;20.00000000/lt1/0.800000;5.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.850000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"openers-60",name:"Race openers · 60 min",category:"Race preparation",focus:"VO2 max",detail:"Short controlled reminders of intensity, not a fitness test. Skip if tired; leave enough recovery before racing.",source:"original",encoded:"8.00000000/lt1/0.650000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;1.00000000/map/0.850000;3.00000000/lt1/0.600000;35.00000000/lt1/0.800000;5.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.850000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"benchmark-30",name:"Aerobic check · 30 min",category:"Benchmark",focus:"Endurance",detail:"Repeat on similar equipment and conditions, compare HR at constant power. Not a lab threshold test.",source:"durability",encoded:"8.00000000/lt1/0.580000;14.00000000/lt1/0.920000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.920000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"benchmark-45",name:"Aerobic check · 45 min",category:"Benchmark",focus:"Endurance",detail:"Repeat on similar equipment and conditions, compare HR at constant power. Not a lab threshold test.",source:"durability",encoded:"8.00000000/lt1/0.580000;29.00000000/lt1/0.920000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.920000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"benchmark-60",name:"Aerobic check · 60 min",category:"Benchmark",focus:"Endurance",detail:"Repeat on similar equipment and conditions, compare HR at constant power. Not a lab threshold test.",source:"durability",encoded:"8.00000000/lt1/0.580000;44.00000000/lt1/0.920000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.920000),activity:"Cycling",advanced:false)
+ ]
+ }
+ private static func batch18()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"climb-30",name:"Climbing rhythm · 30 min",category:"Climbing",focus:"Low tempo",detail:"Practice sustainable climbing pacing at controlled power; avoid forcing cadence or chasing power on descents.",source:"pacing",encoded:"8.00000000/lt1/0.580000;14.00000000/gap/0.220000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.220000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"climb-45",name:"Climbing rhythm · 45 min",category:"Climbing",focus:"Low tempo",detail:"Practice sustainable climbing pacing at controlled power; avoid forcing cadence or chasing power on descents.",source:"pacing",encoded:"8.00000000/lt1/0.580000;29.00000000/gap/0.220000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.220000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"climb-60",name:"Climbing rhythm · 60 min",category:"Climbing",focus:"Low tempo",detail:"Practice sustainable climbing pacing at controlled power; avoid forcing cadence or chasing power on descents.",source:"pacing",encoded:"8.00000000/lt1/0.580000;44.00000000/gap/0.220000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.220000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"climb-90",name:"Climbing rhythm · 90 min",category:"Climbing",focus:"Low tempo",detail:"Practice sustainable climbing pacing at controlled power; avoid forcing cadence or chasing power on descents.",source:"pacing",encoded:"8.00000000/lt1/0.580000;74.00000000/gap/0.220000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.220000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"climb-repeat-3-5",name:"Hill repeats · 3 × 5 min",category:"Climbing",focus:"Threshold",detail:"Steady repeatable climbing effort below LT2; coast safely on descents or recover easily on a trainer.",source:"pacing",encoded:"12.00000000/lt1/0.650000;5.00000000/gap/0.880000;4.00000000/lt1/0.550000;5.00000000/gap/0.880000;4.00000000/lt1/0.550000;5.00000000/gap/0.880000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.880000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"climb-repeat-4-5",name:"Hill repeats · 4 × 5 min",category:"Climbing",focus:"Threshold",detail:"Steady repeatable climbing effort below LT2; coast safely on descents or recover easily on a trainer.",source:"pacing",encoded:"12.00000000/lt1/0.650000;5.00000000/gap/0.880000;4.00000000/lt1/0.550000;5.00000000/gap/0.880000;4.00000000/lt1/0.550000;5.00000000/gap/0.880000;4.00000000/lt1/0.550000;5.00000000/gap/0.880000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.880000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"climb-repeat-3-8",name:"Hill repeats · 3 × 8 min",category:"Climbing",focus:"Threshold",detail:"Steady repeatable climbing effort below LT2; coast safely on descents or recover easily on a trainer.",source:"pacing",encoded:"12.00000000/lt1/0.650000;8.00000000/gap/0.880000;5.00000000/lt1/0.550000;8.00000000/gap/0.880000;5.00000000/lt1/0.550000;8.00000000/gap/0.880000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.880000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"climb-repeat-2-12",name:"Hill repeats · 2 × 12 min",category:"Climbing",focus:"Threshold",detail:"Steady repeatable climbing effort below LT2; coast safely on descents or recover easily on a trainer.",source:"pacing",encoded:"12.00000000/lt1/0.650000;12.00000000/gap/0.880000;6.00000000/lt1/0.550000;12.00000000/gap/0.880000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.880000),activity:"Cycling",advanced:false)
+ ]
+ }
+ private static func batch19()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"gravel-45",name:"Mixed terrain endurance · 45 min",category:"Gravel & mixed terrain",focus:"Endurance",detail:"Use an appropriate route, relax upper body and keep effort conversational; power target is a guide.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;29.00000000/lt1/0.830000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.830000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"gravel-60",name:"Mixed terrain endurance · 60 min",category:"Gravel & mixed terrain",focus:"Endurance",detail:"Use an appropriate route, relax upper body and keep effort conversational; power target is a guide.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;44.00000000/lt1/0.830000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.830000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"gravel-90",name:"Mixed terrain endurance · 90 min",category:"Gravel & mixed terrain",focus:"Endurance",detail:"Use an appropriate route, relax upper body and keep effort conversational; power target is a guide.",source:"grandtour",encoded:"8.00000000/lt1/0.580000;74.00000000/lt1/0.830000;8.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt1,factor:0.830000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"gravel-3-tempo",name:"Gravel rollers · 3 × 6 min",category:"Gravel & mixed terrain",focus:"Low tempo",detail:"Practice smooth power over undulating terrain, with an easy reset between efforts.",source:"original",encoded:"12.00000000/lt1/0.650000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.260000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"gravel-4-tempo",name:"Gravel rollers · 4 × 6 min",category:"Gravel & mixed terrain",focus:"Low tempo",detail:"Practice smooth power over undulating terrain, with an easy reset between efforts.",source:"original",encoded:"12.00000000/lt1/0.650000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.260000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"gravel-5-tempo",name:"Gravel rollers · 5 × 6 min",category:"Gravel & mixed terrain",focus:"Low tempo",detail:"Practice smooth power over undulating terrain, with an easy reset between efforts.",source:"original",encoded:"12.00000000/lt1/0.650000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;4.00000000/lt1/0.550000;6.00000000/gap/0.260000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.gap,factor:0.260000),activity:"Cycling",advanced:false),
+  CatalogWorkout(id:"supra-4-2",name:"Above LT2 · 4 × 2 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Controlled above-threshold work in the lower high-intensity range. Oxygen uptake is not measured; adjust power to keep repeats consistent.",source:"intervals",encoded:"12.00000000/lt1/0.650000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.085000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"supra-5-2",name:"Above LT2 · 5 × 2 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Controlled above-threshold work in the lower high-intensity range. Oxygen uptake is not measured; adjust power to keep repeats consistent.",source:"intervals",encoded:"12.00000000/lt1/0.650000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.085000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch20()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"supra-6-2",name:"Above LT2 · 6 × 2 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Controlled above-threshold work in the lower high-intensity range. Oxygen uptake is not measured; adjust power to keep repeats consistent.",source:"intervals",encoded:"12.00000000/lt1/0.650000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;3.00000000/lt1/0.550000;2.00000000/lt2/1.085000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.085000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"supra-4-3",name:"Above LT2 · 4 × 3 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Controlled above-threshold work in the lower high-intensity range. Oxygen uptake is not measured; adjust power to keep repeats consistent.",source:"intervals",encoded:"12.00000000/lt1/0.650000;3.00000000/lt2/1.085000;3.00000000/lt1/0.550000;3.00000000/lt2/1.085000;3.00000000/lt1/0.550000;3.00000000/lt2/1.085000;3.00000000/lt1/0.550000;3.00000000/lt2/1.085000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.085000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"supra-5-3",name:"Above LT2 · 5 × 3 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Controlled above-threshold work in the lower high-intensity range. Oxygen uptake is not measured; adjust power to keep repeats consistent.",source:"intervals",encoded:"12.00000000/lt1/0.650000;3.00000000/lt2/1.085000;4.00000000/lt1/0.550000;3.00000000/lt2/1.085000;4.00000000/lt1/0.550000;3.00000000/lt2/1.085000;4.00000000/lt1/0.550000;3.00000000/lt2/1.085000;4.00000000/lt1/0.550000;3.00000000/lt2/1.085000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.085000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"supra-3-5",name:"Above LT2 · 3 × 5 min",category:"VO₂ & MAP",focus:"VO2 max",detail:"Controlled above-threshold work in the lower high-intensity range. Oxygen uptake is not measured; adjust power to keep repeats consistent.",source:"intervals",encoded:"12.00000000/lt1/0.650000;5.00000000/lt2/1.085000;4.00000000/lt1/0.550000;5.00000000/lt2/1.085000;4.00000000/lt1/0.550000;5.00000000/lt2/1.085000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.lt2,factor:1.085000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"xco-rolling-3",name:"XCO variable climbs · 3 laps",category:"Mountain bike",focus:"VO2 max",detail:"Practice changes in effort on a safe course or trainer. On technical descents ignore power and prioritise control.",source:"mtb",encoded:"15.00000000/lt1/0.650000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.100000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"xco-rolling-4",name:"XCO variable climbs · 4 laps",category:"Mountain bike",focus:"VO2 max",detail:"Practice changes in effort on a safe course or trainer. On technical descents ignore power and prioritise control.",source:"mtb",encoded:"15.00000000/lt1/0.650000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.100000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"xco-rolling-5",name:"XCO variable climbs · 5 laps",category:"Mountain bike",focus:"VO2 max",detail:"Practice changes in effort on a safe course or trainer. On technical descents ignore power and prioritise control.",source:"mtb",encoded:"15.00000000/lt1/0.650000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.100000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"xco-rolling-6",name:"XCO variable climbs · 6 laps",category:"Mountain bike",focus:"VO2 max",detail:"Practice changes in effort on a safe course or trainer. On technical descents ignore power and prioritise control.",source:"mtb",encoded:"15.00000000/lt1/0.650000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;1.50000000/gap/0.900000;0.33333333/map/1.100000;1.50000000/lt1/0.600000;1.00000000/map/0.870000;2.00000000/lt1/0.550000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:1.100000),activity:"Cycling",advanced:true)
+ ]
+ }
+ private static func batch21()->[CatalogWorkout] {
+ [
+  CatalogWorkout(id:"pursuit-3-2",name:"Pursuit pacing · 3 × 2 min",category:"Track & pursuit",focus:"VO2 max",detail:"Controlled pursuit-style pacing on a trainer or supervised track. Not an all-out pursuit test.",source:"track",encoded:"12.00000000/lt1/0.650000;2.00000000/map/0.940000;5.00000000/lt1/0.550000;2.00000000/map/0.940000;5.00000000/lt1/0.550000;2.00000000/map/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.940000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"pursuit-4-2",name:"Pursuit pacing · 4 × 2 min",category:"Track & pursuit",focus:"VO2 max",detail:"Controlled pursuit-style pacing on a trainer or supervised track. Not an all-out pursuit test.",source:"track",encoded:"12.00000000/lt1/0.650000;2.00000000/map/0.940000;5.00000000/lt1/0.550000;2.00000000/map/0.940000;5.00000000/lt1/0.550000;2.00000000/map/0.940000;5.00000000/lt1/0.550000;2.00000000/map/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.940000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"pursuit-3-3",name:"Pursuit pacing · 3 × 3 min",category:"Track & pursuit",focus:"VO2 max",detail:"Controlled pursuit-style pacing on a trainer or supervised track. Not an all-out pursuit test.",source:"track",encoded:"12.00000000/lt1/0.650000;3.00000000/map/0.940000;6.00000000/lt1/0.550000;3.00000000/map/0.940000;6.00000000/lt1/0.550000;3.00000000/map/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.940000),activity:"Cycling",advanced:true),
+  CatalogWorkout(id:"pursuit-4-3",name:"Pursuit pacing · 4 × 3 min",category:"Track & pursuit",focus:"VO2 max",detail:"Controlled pursuit-style pacing on a trainer or supervised track. Not an all-out pursuit test.",source:"track",encoded:"12.00000000/lt1/0.650000;3.00000000/map/0.940000;6.00000000/lt1/0.550000;3.00000000/map/0.940000;6.00000000/lt1/0.550000;3.00000000/map/0.940000;6.00000000/lt1/0.550000;3.00000000/map/0.940000;10.00000000/lt1/0.550000",primary:CatalogTarget(anchor:.map,factor:0.940000),activity:"Cycling",advanced:true)
+ ]
  }
 }
