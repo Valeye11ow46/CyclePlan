@@ -3006,8 +3006,11 @@ private struct CPFeedView:View {
  @State private var entries:[CPHeadline]=[]
  @State private var busy=false
  @State private var errors:[String]=[]
- @State private var name="",address="",filter=""
+ @State private var name=""
+ @State private var address=""
+ @State private var filter=""
  @State private var selected="News"
+ init(sources:Binding<[CPFeedSource]>) { self._sources=sources }
  static let defaults=[CPFeedSource(name:"Cyclingnews",url:"https://www.cyclingnews.com/feeds.xml"),CPFeedSource(name:"Cycling Weekly",url:"https://www.cyclingweekly.com/feeds.xml"),CPFeedSource(name:"Fast Talk",url:"https://feeds.megaphone.fm/FL6957223658"),CPFeedSource(name:"Ask a Cycling Coach",url:"https://anchor.fm/s/ee9bd108/podcast/rss")]
  var body:some View {
   ScrollView {VStack(alignment:.leading,spacing:15){
