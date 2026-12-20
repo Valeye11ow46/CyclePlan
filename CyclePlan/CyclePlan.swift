@@ -3232,26 +3232,111 @@ private struct CPResponseView:View {
    return CPResponseWeek(id:start,hours:cpHours(rs),load:rs.reduce(0){$0+$1.tss},hrv:h.count>=4 ? h.reduce(0,+)/Double(h.count):nil,sleep:sleep.count>=4 ? sleep.reduce(0,+)/Double(sleep.count):nil,wellnessDays:Set(ws.map{cpDay($0.date)}).count)
   }
  }
- private var association:Double? {
-  let w=weeks
-  var x:[Double]=[],y:[Double]=[]
-  for i in 1..<w.count {if let h=w[i].hrv,w[i-1].wellnessDays>=4,w[i-1].hours>0 {x.append(w[i-1].load);y.append(h)}}
+ private func association(_ w:[CPResponseWeek])->Double? {
+  var x:[Double]=[]
+  var y:[Double]=[]
+  guard w.count>=2 else{return nil}
+  for i in 1..<w.count {
+   if let h=w[i].hrv,w[i-1].wellnessDays>=4,w[i-1].hours>0 {
+    x.append(w[i-1].load)
+    y.append(h)
+   }
+  }
   guard x.count>=8 else{return nil}
-  let mx=x.reduce(0,+)/Double(x.count),my=y.reduce(0,+)/Double(y.count)
-  let dx=x.map{$0-mx},dy=y.map{$0-my}
-  let xx=dx.reduce(0){$0+$1*$1},yy=dy.reduce(0){$0+$1*$1}
+  let mx=x.reduce(0,+)/Double(x.count)
+  let my=y.reduce(0,+)/Double(y.count)
+  let dx=x.map{$0-mx}
+  let dy=y.map{$0-my}
+  let xx=dx.reduce(0){$0+$1*$1}
+  let yy=dy.reduce(0){$0+$1*$1}
   guard xx>0,yy>0 else{return nil}
   let xy=zip(dx,dy).reduce(0.0){sum,pair in sum+pair.0*pair.1}
   return xy/sqrt(xx*yy)
  }
  var body:some View {
-  CPCard(title:"12-week training response"){
-   Chart(weeks){w in BarMark(x:.value("Week",w.id),y:.value("Load",w.load)).foregroundStyle(Color.blue)}.frame(height:140)
-   Chart(weeks){w in if let hr=w.hrv {PointMark(x:.value("Week",w.id),y:.value("HRV",hr)).foregroundStyle(Color.pink)}}.frame(height:140)
-   Text("Weekly TSS estimate (blue) and HRV mean (pink). HRV requires four valid readings per week; missing weeks are not zero.").font(.caption).foregroundStyle(.secondary)
-   if let a=association {Text("Prior-week load vs next-week HRV: r = "+cpNumber(a));Text("Exploratory association, not causation or a prediction. Sleep, illness, life stress and incomplete logs confound it.").font(.caption)}
-   else {Text("At least eight comparable week pairs are needed before showing a load–HRV association.").font(.caption)}
-   ForEach(Array(weeks.suffix(4))){w in Text(WeeklyCSV.day(w.id)+" · "+durationText(w.hours*60)+" · HRV "+cpNumber(w.hrv,"ms")+" · sleep "+(w.sleep.map{durationText($0)} ?? "—")+" · "+String(w.wellnessDays)+"/7 days logged").font(.caption)}
+  let weekly:[CPResponseWeek]=weeks
+  let recent:[CPResponseWeek]=Array(weekly.suffix(4))
+  let correlation:Double?=association(weekly)
+  return CPCard(title:"12-week training response"){
+   CPResponseLoadChart(weeks:weekly)
+   CPResponseHRVChart(weeks:weekly)
+   Text("Weekly TSS estimate (blue) and HRV mean (pink). HRV requires four valid readings per week; missing weeks are not zero.")
+    .font(.caption)
+    .foregroundStyle(.secondary)
+   CPResponseAssociation(value:correlation)
+   ForEach(recent){week in
+    CPResponseWeekRow(week:week)
+   }
   }
+ }
+}
+
+private struct CPResponseLoadChart:View {
+ let weeks:[CPResponseWeek]
+ var body:some View {
+  Chart(weeks){(week:CPResponseWeek) in
+   BarMark(x:.value("Week",week.id),y:.value("Load",week.load))
+    .foregroundStyle(Color.blue)
+  }
+  .frame(height:140)
+ }
+}
+
+private struct CPResponseHRVPoint:Identifiable {
+ let id:Date
+ let value:Double
+}
+
+private struct CPResponseHRVChart:View {
+ let weeks:[CPResponseWeek]
+ private var points:[CPResponseHRVPoint] {
+  weeks.compactMap { week in
+   guard let hrv=week.hrv else{return nil}
+   return CPResponseHRVPoint(id:week.id,value:hrv)
+  }
+ }
+ var body:some View {
+  Chart(points){(point:CPResponseHRVPoint) in
+   PointMark(x:.value("Week",point.id),y:.value("HRV",point.value))
+    .foregroundStyle(Color.pink)
+  }
+  .frame(height:140)
+ }
+}
+
+private struct CPResponseAssociation:View {
+ let value:Double?
+ var body:some View {
+  VStack(alignment:.leading,spacing:3){
+   if let correlation=value {
+    Text("Prior-week load vs next-week HRV: r = "+cpNumber(correlation))
+    Text("Exploratory association, not causation or a prediction. Sleep, illness, life stress and incomplete logs confound it.")
+     .font(.caption)
+   } else {
+    Text("At least eight comparable week pairs are needed before showing a load–HRV association.")
+     .font(.caption)
+   }
+  }
+ }
+}
+
+private struct CPResponseWeekRow:View {
+ let week:CPResponseWeek
+ private var summary:String {
+  let date=WeeklyCSV.day(week.id)
+  let duration=durationText(week.hours*60)
+  let hrv=cpNumber(week.hrv,"ms")
+  let sleep:String
+  if let minutes=week.sleep {
+   sleep=durationText(minutes)
+  } else {
+   sleep="—"
+  }
+  let logging="\(week.wellnessDays)/7 days logged"
+  let parts:[String]=[date,duration,"HRV "+hrv,"sleep "+sleep,logging]
+  return parts.joined(separator:" · ")
+ }
+ var body:some View {
+  Text(summary).font(.caption)
  }
 }
